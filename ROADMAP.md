@@ -9,7 +9,8 @@ limits stay in place, and existing runs and their history are never rewritten.
 | Version | Status | Summary |
 |---|---|---|
 | 1.0.0 (V1) | internal | Engine, workflows, checks, approvals bound to evidence, bounded repair, Claude Code skill and agents |
-| 2.0.0-rc.1 (V2) | release candidate | Seven phases below plus release hardening; see [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md) |
+| 2.0.0-rc.1 (V2) | release candidate | Seven phases below plus release hardening |
+| 2.0.0-rc.2 (V2) | release candidate | Cross-platform fixes from CI: canonical path attribution, verified dashboard stop, deterministic budget tests; see [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md) |
 | V3 | not started | Additional runtime adapters (see "Next") |
 
 ## V1 baseline

@@ -1,4 +1,4 @@
-# Distributable files (2.0.0-rc.1)
+# Distributable files (2.0.0-rc.2)
 
 What `git add -A` stages from a clean checkout with the shipped `.gitignore` (113 files). Everything else (local state, personal settings, project knowledge, task specs, credentials, `.venv`, `node_modules`, build output) is ignored. Regenerate before a release and compare.
 

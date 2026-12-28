@@ -1,6 +1,7 @@
-# Software Factory 2.0.0-rc.1 — release notes
+# Software Factory 2.0.0-rc.2 — release notes
 
-First release candidate of V2. It covers the seven V2 phases and a release-hardening pass. It is intended for a
+Second release candidate of V2. It covers the seven V2 phases, a release-hardening pass and the cross-platform
+fixes found by the first CI runs (see "Changes in this release candidate"). It is intended for a
 **private** GitHub repository. It is licensed under Apache-2.0.
 
 ## What it is
@@ -85,8 +86,8 @@ you.
 
 | Platform | Status |
 |---|---|
-| Windows 11 (Python 3.13, Node 22) | **Verified.** 167 automated tests and 14 dashboard browser tests pass. Clean-room install, reinstall and an upgrade of an existing installation all succeeded. A full workflow ran with real agents. |
-| Windows (CI) | **Verified in CI.** windows-latest, Python 3.10/Node 20 and 3.13/Node 22: install (run twice), 167 tests, version check. |
+| Windows 11 (Python 3.13, Node 22) | **Verified.** 179 automated tests and 14 dashboard browser tests pass. Clean-room install, reinstall and an upgrade of an existing installation all succeeded (on 2.0.0-rc.1). A full workflow ran with real agents (on 2.0.0-rc.1). |
+| Windows (CI) | **Verified in CI.** windows-latest, Python 3.10/Node 20 and 3.13/Node 22: install (run twice), 179 tests, version check. |
 | Linux | **Verified in CI.** ubuntu-latest, same versions and steps. Not tried by hand. |
 | macOS | **Verified in CI.** macos-latest, same versions and steps. Not tried by hand. |
 
@@ -107,7 +108,7 @@ Open the folder in Claude Code, run `/factory setup`, then make a request. To tr
 ## Upgrade
 
 1. Stop the dashboard (`/factory dashboard --stop`) and any running task.
-2. Get the new code yourself (`git pull` or `git checkout v2.0.0-rc.1`).
+2. Get the new code yourself (`git pull` or `git checkout v2.0.0-rc.2`).
 3. Run `python setup.py --update`.
 
 The update refuses to run, and changes nothing, if the database or the recorded installation is newer than the code.
@@ -136,8 +137,15 @@ too. Otherwise the downgrade check refuses to run, which is deliberate. See
 
 ## Changes in this release candidate
 
-See [CHANGELOG.md](CHANGELOG.md) under 2.0.0-rc.1. The most important change: a hard budget you set during setup is
-now enforced for every workflow. Before, a shipped per-workflow default could silently raise it.
+See [CHANGELOG.md](CHANGELOG.md) under 2.0.0-rc.2 and 2.0.0-rc.1. New in rc.2:
+
+- Cross-repository write detection compares canonical paths, so an edit through a symlink, `..` or macOS `/var`
+  is still caught. The guard also blocks writes to factory state through a symlink.
+- `factory dashboard --stop` stops only a server it has verified (pid and state), waits for it to exit, handles stale
+  records and reports timeouts.
+
+From rc.1: a hard budget you set during setup is enforced for every workflow. Before, a shipped per-workflow default
+could silently raise it.
 
 ## Known limitations
 
