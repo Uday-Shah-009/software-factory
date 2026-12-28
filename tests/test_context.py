@@ -112,7 +112,7 @@ class ContextTests(unittest.TestCase):
             with self.subTest(budget=budget):
                 a = build(self.f, self.run, "plan", budget); b = build(self.f, self.run, "plan", budget)
                 self.assertLessEqual(a["chars"], budget); self.assertEqual(a["sha256"], b["sha256"])
-                self.assertEqual(Path(a["path"]).read_bytes().decode("utf-8"), Path(a["path"]).read_text(encoding="utf-8", newline=""))
+                self.assertEqual(Path(a["path"]).read_bytes().decode("utf-8"), open(a["path"], encoding="utf-8", newline="").read())
         text = Path(build(self.f, self.run, "plan")["path"]).read_text(encoding="utf-8")
         self.assertIn("impact evidence", text); self.assertLess(text.index("### impact"), text.index("### validate"))  # nearest first
         self.assertIn("In scope body", text); self.assertNotIn("Elsewhere body", text)
@@ -121,7 +121,7 @@ class ContextTests(unittest.TestCase):
 
     def test_truncated_text_is_complete_in_sidecars(self):
         text = Path(build(self.f, self.run, "plan", 8000)["path"]).read_text(encoding="utf-8")
-        side = self.base / "state/evidence" / self.run / "plan-context"
+        side = self.f.state / "evidence" / self.run / "plan-context"  # the engine's resolved state path
         self.assertIn(str(side / "impact.md"), text)
         self.assertEqual((side / "impact.md").read_text(encoding="utf-8"), self.f._stage(self.run, "impact")["output"])
         with self.assertRaisesRegex(ValueError, "Budget must be"): build(self.f, self.run, "plan", 100)

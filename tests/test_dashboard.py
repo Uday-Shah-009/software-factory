@@ -230,7 +230,7 @@ class AttributionTests(Base):
         (fe / "app/main.py").write_text("y = 2\n")
         log = []
         allow, _ = guard({"tool_name": "Edit", "tool_input": {"file_path": str(fe / "app/main.py")}, "agent_type": "backend-developer"}, GOV, lambda *a: False, log.append)
-        self.assertTrue(allow); self.assertEqual((log[0]["kind"], log[0]["state"].lower()), ("write", str(self.state).lower()))
+        self.assertTrue(allow); self.assertEqual((log[0]["kind"], log[0]["state"].lower()), ("write", str(self.state.resolve()).lower()))
         entry = dict(log[0]); entry.pop("state")
         (self.state / "audit").mkdir(exist_ok=True); (self.state / "audit/writes.jsonl").write_text(json.dumps(entry) + "\n")
         self.assertEqual(self.finish("fe")["status"], "completed")

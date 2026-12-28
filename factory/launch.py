@@ -72,5 +72,8 @@ def stop(state):
     if alive(rec["pid"]) and (probe(rec["port"]) or {}).get("state") == state_id(state):
         if os.name == "nt": subprocess.run(["taskkill", "/PID", str(rec["pid"]), "/T", "/F"], capture_output=True)
         else: os.kill(rec["pid"], 15)
+        for _ in range(50):  # SIGTERM returns at once: report stopped only once the port no longer answers
+            if probe(rec["port"], 0.2) is None: break
+            time.sleep(0.1)
     record.unlink()
     return {"stopped": True, "pid": rec["pid"], "port": rec["port"]}

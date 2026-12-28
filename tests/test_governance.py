@@ -1,5 +1,5 @@
 """V2 Phase 4: budgets, restart persistence, runtime capabilities and model selection, permissions, guard, audit, migrations."""
-import json, os, shutil, sqlite3, sys, tempfile, unittest
+import json, os, shutil, sqlite3, sys, tempfile, time, unittest
 from pathlib import Path
 import yaml
 from factory import governance as gv
@@ -62,7 +62,7 @@ class BudgetTests(Base):
         self.assertEqual(sum(e["event"] == "budget-refused" for e in self.f.status(run)["events"]), 2)
 
     def test_advisory_budget_warns_and_metered_budgets_need_runtime_telemetry(self):
-        run = self.run_()
+        run = self.run_(); time.sleep(0.05)  # run_minutes limit is 6 ms; fast machines claim sooner
         inv = self.f.claim(run, "validate", "agent")["invocation"]
         self.assertTrue(any(w.startswith("run_minutes") for w in inv["budget_warnings"]))  # advisory: claimed anyway
         with self.assertRaisesRegex(ValueError, "metric must be"): self.f.report_usage(run, "validate", "seconds", 1, "x")
