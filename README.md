@@ -17,7 +17,7 @@ Version: see [VERSION](VERSION). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Requirements: Python 3.10+, Git, Node.js 18+ (for the dashboard) and [Claude Code](https://claude.com/claude-code)
 signed in with a Claude account that includes Claude Code (agent usage counts against your plan or API billing).
-Tested on Windows 11; Linux and macOS are covered by CI but not yet verified. Details:
+Tested on Windows 11; CI passes on Linux, macOS and Windows (without an AI runtime). Details:
 [system requirements](docs/QUICKSTART.md#1-install).
 
 ```powershell

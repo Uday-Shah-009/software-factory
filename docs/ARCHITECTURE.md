@@ -120,7 +120,7 @@ The contract the engine guarantees to adapters is in [ADAPTERS.md](../ADAPTERS.m
 - Under Claude Code, dashboard requests wait for `/factory inbox`. Cost is unmetered; tokens count only when the runtime reports them.
 - Routing risk paths and protected paths are examples until you replace them with your real module map.
 - Runs start from committed code. Worktrees do not contain ignored files (`node_modules`, `.venv`, `.env`), so checks that need them must be prepared in the worktree.
-- Tested on Windows only so far (see the CHANGELOG). The CI workflow targets Linux, macOS and Windows but has not run yet.
+- CI passes on Linux, macOS and Windows (Python 3.10 and 3.13) without an AI runtime. Real agent runs and the dashboard browser test were verified on Windows 11 only.
 - The guard blocks role agents from the approval CLI and API through text matching only. Indirection gets past it, and any process of your user can still use the CLI and the API (see [SECURITY.md](../SECURITY.md)).
 - Under Claude Code, token usage is recorded only when the controller passes the runtime's reported count to `F usage`. Some invocations report none, and those show as unmetered.
 - The dashboard end-to-end test needs a locally installed `playwright-core` and Chrome, and is not part of CI.

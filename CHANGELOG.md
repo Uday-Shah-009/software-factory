@@ -5,7 +5,7 @@ is in `VERSION`.
 
 ## Unreleased
 
-## 2.0.0-rc.1 — first release candidate of V2 (not yet published)
+## 2.0.0-rc.1 — 2026-12-28, first release candidate of V2
 
 Release hardening (no new product features):
 - Budgets: a hard limit you set in `factory.local.yaml` is now a ceiling for every workflow. Before, a shipped per-workflow default (for example `feature: 60`) silently replaced it. A stricter shipped value still applies, and per-workflow limits you set yourself are used as written. Precedence is documented in `docs/ARCHITECTURE.md`.
@@ -15,7 +15,7 @@ Release hardening (no new product features):
 - `.gitignore` excluded the example configurations in `examples/configs/` by file name. They are now distributed.
 - Demo project: `examples/demo-app` with `python examples/create_demo.py` (creates a disposable Git repository and onboarding answers) replaces the V1 demo script.
 - New `SECURITY.md` (threat model, guard hook as a guardrail, dashboard API, known approval gap) and release notes. The quick start lists system requirements and AI runtime account and usage requirements.
-- CI: Windows, Linux and macOS × Python 3.10 with Node 20 and Python 3.13 with Node 22.
+- CI: Windows, Linux and macOS × Python 3.10 with Node 20 and Python 3.13 with Node 22. Fixes found by the first CI runs: the dashboard lock file now includes the `@types/react` peer dependency, so `npm ci` works with default npm settings; `factory dashboard --stop` on Linux and macOS waits until the server has closed its port; tests no longer depend on Windows-only temp paths or Python 3.13 APIs.
 - License: Apache-2.0 (`LICENSE`, `NOTICE`).
 - Approval security: new `factory-approvals` guard category with a new `scope: agent`. It blocks factory role agents, and commands run in or naming a run worktree, from the approval CLI (`approve`, `op approve|reject|checkpoint`, `memory show|approve|reject`) and from the dashboard API's session-token, checkpoint and memory-decision endpoints. The operator's own approvals keep working, also while stages run. Text matching only, not a security boundary (see `SECURITY.md`).
 

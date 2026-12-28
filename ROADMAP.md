@@ -78,7 +78,7 @@ Release hardening for 2.0.0-rc.1:
 
 ## Next
 
-- Verify Linux and macOS in CI (configured, not yet run) and run the dashboard browser test in CI.
+- Run the dashboard browser test in CI, and exercise real agent runs on Linux and macOS (CI covers install and tests only).
 - V3, not started:
   - runtime adapters beyond Claude Code (Codex, Antigravity and others) through the contract in
     [ADAPTERS.md](ADAPTERS.md);

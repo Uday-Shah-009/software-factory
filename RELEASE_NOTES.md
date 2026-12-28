@@ -86,8 +86,12 @@ you.
 | Platform | Status |
 |---|---|
 | Windows 11 (Python 3.13, Node 22) | **Verified.** 167 automated tests and 14 dashboard browser tests pass. Clean-room install, reinstall and an upgrade of an existing installation all succeeded. A full workflow ran with real agents. |
-| Linux | **Not verified.** CI is configured (ubuntu-latest, Python 3.10/Node 20 and 3.13/Node 22) but has not run yet. |
-| macOS | **Not verified.** CI is configured (macos-latest, same versions) but has not run yet. |
+| Windows (CI) | **Verified in CI.** windows-latest, Python 3.10/Node 20 and 3.13/Node 22: install (run twice), 167 tests, version check. |
+| Linux | **Verified in CI.** ubuntu-latest, same versions and steps. Not tried by hand. |
+| macOS | **Verified in CI.** macos-latest, same versions and steps. Not tried by hand. |
+
+CI runs without an AI runtime (`--runtime none`), so the Claude Code hook install and real agent runs were exercised on
+Windows 11 only. The dashboard browser test is not in CI.
 
 ## Install
 
@@ -148,6 +152,6 @@ now enforced for every workflow. Before, a shipped per-workflow default could si
 - Runs start from committed code. Worktrees lack ignored files such as `node_modules`, so checks that need them must
   prepare them.
 - Routing risk paths and protected paths are examples until you replace them with your own module map.
-- Linux and macOS are not verified. The dashboard browser test is not in CI.
+- Linux and macOS are verified by CI only, without an AI runtime. The dashboard browser test is not in CI.
 - Other AI runtimes (Codex, Antigravity and others) are documented extension points only (see ADAPTERS.md). Only
   Claude Code is implemented.
