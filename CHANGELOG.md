@@ -5,6 +5,11 @@ is in `VERSION`.
 
 ## Unreleased
 
+- Write attribution compares canonical paths (symlinks, `..`, Windows short names, macOS `/var` → `/private/var` resolved). Case is folded only on Windows. A cross-repository edit made through a symlink or an equivalent path spelling is now detected. Before, the comparison lowercased paths on every platform and missed such edits.
+- The guard also checks the resolved path of a file edit against factory state, so a symlink to `.factory` no longer gets past it.
+- `factory dashboard --stop`: the launcher records the pid the server reports for itself. Stop terminates the recorded process tree only after the server on the recorded port confirms that pid and this state, and then waits, within a bounded time, for the process to exit. Stale records (dead or reused pid, port free or serving something else) are removed and nothing is killed. An unverifiable process or a timeout is reported as an error (exit code 1) and the record is kept.
+- Elapsed-time budgets read an injectable engine clock. The budget tests check the exact boundary under both advisory and hard enforcement instead of relying on wall-clock time.
+
 ## 2.0.0-rc.1 — 2026-12-28, first release candidate of V2
 
 Release hardening (no new product features):

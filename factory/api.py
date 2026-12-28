@@ -103,7 +103,7 @@ def create_app(root=ROOT, state=None, dist=DIST, token=None, origins=None, forge
         # Lets `factory dashboard` recognise its own server (same install and state) before reusing a port.
         from . import __version__
         from .launch import state_id
-        return {"app": "software-factory", "version": __version__, "state": state_id(state_dir)}
+        return {"app": "software-factory", "version": __version__, "state": state_id(state_dir), "pid": os.getpid()}  # pid: stop verifies it
 
     @app.get("/api/overview")
     def overview(): return run(views.overview)

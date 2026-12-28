@@ -1,10 +1,11 @@
 """`factory dashboard` (V2 Phase 7): reuse the running dashboard of this install and state, or start one detached,
 choosing a free loopback port when the requested one is taken by something else. Never starts a second instance."""
-import hashlib, json, os, socket, subprocess, sys, time, urllib.request, webbrowser
+import hashlib, json, os, signal, socket, subprocess, sys, time, urllib.request, webbrowser
 from pathlib import Path
 
 def state_id(state):
-    return hashlib.sha256(str(Path(state).resolve()).lower().encode()).hexdigest()[:16]
+    # canonical path; normcase folds case only where the filesystem does (Windows)
+    return hashlib.sha256(os.path.normcase(str(Path(state).resolve())).encode()).hexdigest()[:16]
 
 def probe(port, timeout=1.0):
     """The factory instance answering on 127.0.0.1:port, or None (nothing there, or something else)."""
@@ -24,6 +25,9 @@ def alive(pid):
     if os.name == "nt":
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout
         return f'"{pid}"' in out
+    try:   # a terminated child of this process stays a zombie (and "alive") until reaped
+        if os.waitpid(pid, os.WNOHANG)[0] == pid: return False
+    except ChildProcessError: pass   # not our child: its parent reaps it
     try: os.kill(pid, 0); return True
     except OSError: return False
 
@@ -56,24 +60,43 @@ def dashboard(root, state, port=8000, open_browser=True, wait=20.0):
         while time.time() < deadline and not (probe(chosen) or {}).get("state") == me:
             if proc.poll() is not None: raise ValueError(f"The dashboard server exited (code {proc.returncode}); see {state / 'dashboard.log'}")
             time.sleep(0.3)
-        if (probe(chosen) or {}).get("state") != me:
+        info = probe(chosen) or {}
+        if info.get("state") != me:
             raise ValueError(f"The dashboard did not answer within {wait:.0f}s; see {state / 'dashboard.log'} (pid {proc.pid})")
-        record.write_text(json.dumps({"pid": proc.pid, "port": chosen, "root": str(root)}), encoding="utf-8")
+        # pid: the process started (a venv launcher on Windows); server_pid: the process actually serving, as it reports itself
+        record.write_text(json.dumps({"pid": proc.pid, "server_pid": info.get("pid"), "port": chosen, "root": str(root)}), encoding="utf-8")
         url = f"http://127.0.0.1:{chosen}/"; action = "started"
     if open_browser: webbrowser.open(url)
     return {"url": url, "action": action, "notes": notes, "opened": bool(open_browser),
             "inbox": "Requests submitted in the dashboard are queued; the claude-code runtime does not consume them in the background. Run /factory inbox in Claude Code to process them."}
 
-def stop(state):
-    """Stop the dashboard this state started (recorded pid only)."""
+def stop(state, timeout=10.0):
+    """Stop the dashboard this state started: only the recorded process (tree), and only after the server on the recorded
+    port confirms it serves this state from the recorded server pid. Anything else on the port is never touched."""
     record = Path(state) / "dashboard.json"
     if not record.is_file(): return {"stopped": False, "detail": "no dashboard recorded"}
-    rec = json.loads(record.read_text(encoding="utf-8"))
-    if alive(rec["pid"]) and (probe(rec["port"]) or {}).get("state") == state_id(state):
-        if os.name == "nt": subprocess.run(["taskkill", "/PID", str(rec["pid"]), "/T", "/F"], capture_output=True)
-        else: os.kill(rec["pid"], 15)
-        for _ in range(50):  # SIGTERM returns at once: report stopped only once the port no longer answers
-            if probe(rec["port"], 0.2) is None: break
-            time.sleep(0.1)
+    rec = json.loads(record.read_text(encoding="utf-8")); pid, port = rec["pid"], rec["port"]
+    server = rec.get("server_pid")   # older records lack it: then only the state is verified
+    info = probe(port)
+    if not alive(pid):
+        record.unlink()
+        return {"stopped": False, "stale": True, "pid": pid, "port": port, "detail": f"recorded dashboard process {pid} is not running; removed the stale record"}
+    if not info or info.get("state") != state_id(state) or (server is not None and info.get("pid") != server):
+        if info or not busy(port):   # the port is free or serves something else: the pid was reused, the record is stale
+            record.unlink()
+            return {"stopped": False, "stale": True, "pid": pid, "port": port,
+                    "detail": f"port {port} is not served by dashboard process {pid} of this state; removed the stale record and stopped nothing"}
+        return {"stopped": False, "error": True, "pid": pid, "port": port,   # our pid is alive and something holds the port but does not answer
+                "detail": f"process {pid} is running but port {port} does not answer as this dashboard; not stopping an unverified process. Stop it yourself if it is the dashboard."}
+    if os.name == "nt": subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    else:
+        for p in dict.fromkeys(x for x in (pid, server) if x):
+            try: os.kill(p, signal.SIGTERM)
+            except ProcessLookupError: pass
+    deadline = time.monotonic() + timeout
+    while alive(pid) or (server and server != pid and alive(server)) or probe(port, 0.2):   # termination is asynchronous
+        if time.monotonic() > deadline:
+            return {"stopped": False, "error": True, "pid": pid, "port": port, "detail": f"dashboard process {pid} did not exit within {timeout:.0f}s; the record is kept"}
+        time.sleep(0.1)
     record.unlink()
-    return {"stopped": True, "pid": rec["pid"], "port": rec["port"]}
+    return {"stopped": True, "pid": pid, "port": port}

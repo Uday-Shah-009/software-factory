@@ -31,6 +31,14 @@ def process_alive(pid):
     except PermissionError: return True
     return True
 
+def inside(path, root):
+    """Whether `path` is `root` or below it, comparing canonical paths (symlinks, `..`, short names resolved). Case is
+    folded only where the platform's paths are case-insensitive (os.path.normcase)."""
+    if not path: return False
+    try: p, r = (os.path.normcase(str(Path(x).resolve())) for x in (path, root))
+    except (OSError, RuntimeError, ValueError): return False
+    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+
 class StaleResult(ValueError):
     """A result for an attempt that is no longer the running one (superseded, abandoned or interrupted)."""
 
@@ -251,6 +259,7 @@ class Factory:
         self.root = Path(root).resolve()
         self.state = Path(state_dir or os.environ.get("FACTORY_STATE") or self.root / ".factory").resolve()  # FACTORY_STATE: isolated state, e.g. tests or a second install
         self.state.mkdir(parents=True, exist_ok=True)
+        self.clock = lambda: datetime.now(timezone.utc)  # elapsed-time budgets read this; tests inject a fixed clock
         self.db = sqlite3.connect(self.state / "factory.db", timeout=15)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -838,9 +847,9 @@ class Factory:
             elif name=="repair_rounds":
                 rounds=[sum(1 for r in st["repairs"] if r["stage"]==k and r["decision"]=="reopened") for k in {r["stage"] for r in st["repairs"]}]
                 item["used"]=max(rounds,default=0); item["scope"]="highest per failed stage"
-            elif name=="run_minutes": item["used"]=(datetime.now(timezone.utc)-started).total_seconds()/60
+            elif name=="run_minutes": item["used"]=(self.clock()-started).total_seconds()/60
             elif name=="stage_minutes":
-                item["used"]=max(((datetime.now(timezone.utc)-datetime.fromisoformat(at)).total_seconds()/60 for _,at in running if at),default=0); item["scope"]="running stage"
+                item["used"]=max(((self.clock()-datetime.fromisoformat(at)).total_seconds()/60 for _,at in running if at),default=0); item["scope"]="running stage"
             item["exhausted"]=item.get("used") is not None and item["used"]>=b["limit"]
             if isinstance(item.get("used"),float): item["used"]=int(item["used"]) if item["used"].is_integer() else round(item["used"],2)
             result.append(item)
@@ -925,7 +934,7 @@ class Factory:
         if not row: return success,output
         inv,claimed=json.loads(row["detail"]),row["at"]
         others=self._concurrent_writers(run,s["id"],row["seq"])
-        seconds=(datetime.now(timezone.utc)-datetime.fromisoformat(claimed)).total_seconds()
+        seconds=(self.clock()-datetime.fromisoformat(claimed)).total_seconds()
         self._use(run,s["id"],"stage_seconds",round(seconds,1),"engine-clock")
         b=g["budgets"].get("stage_minutes")
         if b and seconds>b["limit"]*60:
@@ -951,8 +960,8 @@ class Factory:
             owners=self._writer_roles(run,s["id"],row["seq"])
             for name in sorted(others-allowed):
                 if s["agent"] in owners.get(name,set()): continue   # same role on both sides: not attributable
-                worktree=str(Path(c["repos"][name]["worktree"]).resolve()).lower().replace("\\","/")
-                hits=[w for w in self._write_log(claimed) if w.get("agent")==s["agent"] and str(w.get("path","")).lower().replace("\\","/").startswith(worktree+"/")]
+                worktree=c["repos"][name]["worktree"]
+                hits=[w for w in self._write_log(claimed) if w.get("agent")==s["agent"] and inside(w.get("path"),worktree)]
                 if hits: violations.append(f"{name}: role {s['agent']} wrote {hits[0]['path']} (host write log) while another stage held this repository")
         for entry in self._hook_log(claimed):
             kind_="permission-violation" if entry.get("decision")=="blocked" else "authorized-operation"

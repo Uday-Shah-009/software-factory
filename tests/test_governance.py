@@ -1,5 +1,6 @@
 """V2 Phase 4: budgets, restart persistence, runtime capabilities and model selection, permissions, guard, audit, migrations."""
-import json, os, shutil, sqlite3, sys, tempfile, time, unittest
+import json, os, shutil, sqlite3, sys, tempfile, unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 import yaml
 from factory import governance as gv
@@ -38,6 +39,12 @@ class Base(unittest.TestCase):
         return self.f.create("backend", self.spec, self.cfg, **kw)
     def work(self, run):
         return Path(self.f.status(run)["repos"]["backend"]["worktree"])
+    def at(self, run):
+        """A fixed clock `seconds` after the run was created: elapsed-time budgets become deterministic."""
+        t0 = datetime.fromisoformat(self.f.status(run)["created"])
+        return lambda seconds: (lambda: t0 + timedelta(seconds=seconds))
+    def minutes(self, run):
+        return next(b for b in self.f.budget_status(run)["budgets"] if b["budget"] == "run_minutes")
     def done(self, run, *stages, evidence="evidence"):
         for s in stages:
             kind = self.f._stage(run, s)["type"]
@@ -46,7 +53,7 @@ class Base(unittest.TestCase):
         return r
 
 class BudgetTests(Base):
-    budgets = {"agent_invocations": {"limit": 2, "enforcement": "hard"}, "run_minutes": {"limit": 0.0001, "enforcement": "advisory"},
+    budgets = {"agent_invocations": {"limit": 2, "enforcement": "hard"}, "run_minutes": {"limit": 1, "enforcement": "advisory"},
                "tokens": {"limit": 1000, "enforcement": "hard"}}
 
     def test_hard_budget_refuses_new_execution_and_survives_restart(self):
@@ -62,9 +69,13 @@ class BudgetTests(Base):
         self.assertEqual(sum(e["event"] == "budget-refused" for e in self.f.status(run)["events"]), 2)
 
     def test_advisory_budget_warns_and_metered_budgets_need_runtime_telemetry(self):
-        run = self.run_(); time.sleep(0.05)  # run_minutes limit is 6 ms; fast machines claim sooner
+        run = self.run_(); at = self.at(run)
+        self.f.clock = at(59.999)
+        self.assertFalse(self.minutes(run)["exhausted"])   # just below the limit
+        self.f.clock = at(60)
+        self.assertEqual((self.minutes(run)["used"], self.minutes(run)["exhausted"]), (1, True))   # reaching the limit exhausts it
         inv = self.f.claim(run, "validate", "agent")["invocation"]
-        self.assertTrue(any(w.startswith("run_minutes") for w in inv["budget_warnings"]))  # advisory: claimed anyway
+        self.assertIn("run_minutes 1/1", inv["budget_warnings"])  # advisory: claimed anyway
         with self.assertRaisesRegex(ValueError, "metric must be"): self.f.report_usage(run, "validate", "seconds", 1, "x")
         with self.assertRaisesRegex(ValueError, "non-negative"): self.f.report_usage(run, "validate", "tokens", -1, "x")
         self.f.report_usage(run, "validate", "tokens", 1500, "claude-code task-notification")
@@ -75,6 +86,18 @@ class BudgetTests(Base):
         self.assertEqual((b["tokens"]["used"], b["tokens"]["metered"]), (1500, True))
         self.assertEqual((b["cost_usd"]["metered"], b["cost_usd"]["used"]), (False, None))  # shown as unmetered, never estimated
         with self.assertRaisesRegex(ValueError, "tokens 1500"): self.f.claim(run, "impact", "agent")
+
+class RunMinutesHardTests(Base):
+    budgets = {"run_minutes": {"limit": 1, "enforcement": "hard"}}
+
+    def test_hard_elapsed_budget_refuses_exactly_at_the_limit(self):
+        run = self.run_(); at = self.at(run)
+        self.f.clock = at(59.999); self.done(run, "validate")   # below the limit: runs normally
+        self.f.clock = at(60)
+        with self.assertRaisesRegex(ValueError, r"Budget exhausted; no attempt used: run_minutes 1/1"): self.f.claim(run, "impact", "agent")
+        self.assertEqual(self.f._stage(run, "impact")["attempt"], 0)
+        self.f.clock = at(30)   # the gate reads the clock each time; nothing is cached
+        self.f.claim(run, "impact", "agent"); self.assertEqual(self.f._stage(run, "impact")["attempt"], 1)
 
 class LimitTests(Base):
     budgets = {"stage_attempts": {"limit": 1, "enforcement": "hard"}, "repair_rounds": {"limit": 1, "enforcement": "hard"}}

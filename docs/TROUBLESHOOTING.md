@@ -34,7 +34,9 @@ Start with `/factory doctor` (or `.venv\Scripts\python.exe -m factory doctor`). 
 |---|---|
 | `The dashboard is not built` | `python setup.py` (or `npm ci` and `npm run build` in `dashboard/`). |
 | Opens on another port | The requested port was taken by another program; the notes say which port was used. |
-| `A previous dashboard … is running but not answering` | Stop that process (`python -m factory dashboard --stop`, or by its pid), then retry. |
+| `A previous dashboard … is running but not answering` | `dashboard --stop` refuses to kill a process it cannot verify. Check the pid in `.factory/dashboard.json`; if it is the dashboard, stop it yourself (Task Manager, `kill <pid>`), then retry. |
+| `dashboard --stop` says the record is stale | The recorded process had already exited, or its pid now belongs to another program. The record was removed and nothing was stopped. |
+| `dashboard process … did not exit within 10s` | The stop signal was sent but the process is still running. The record is kept; stop the process by its pid, then run `--stop` again. |
 | A request typed in the dashboard does nothing | Under Claude Code, requests wait in the inbox: run `/factory inbox`. |
 | `403` on actions | Actions need the page's session token and a loopback origin. Reload the page served by the factory (not a copy on another host or port). |
 

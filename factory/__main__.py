@@ -103,7 +103,7 @@ def main():
                     else launch.stop(state) if a.stop else launch.dashboard(ROOT,state,a.port,not a.no_open))
         except (ValueError,OSError) as e:
             print(f"Factory: {e}",file=sys.stderr); return 1
-        print(json.dumps(result,indent=2,ensure_ascii=False)); return 0 if result.get("compatible",True) else 1
+        print(json.dumps(result,indent=2,ensure_ascii=False)); return 0 if result.get("compatible",True) and not result.get("error") else 1
     f=Factory()
     try:
         if a.action=="validate":

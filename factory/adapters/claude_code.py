@@ -133,15 +133,29 @@ def guard(event, governance, use_grant, log, running=lambda: False):
         return decision == "authorized", (f"Factory guard blocked a sensitive operation ({reason})." if decision == "blocked" else "")
     if tool in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
         target = str(args.get("file_path") or args.get("notebook_path") or "")
-        if any(re.search(p, target, re.I) for p in ENGINE_FILES):
+        real = canonical(target, event.get("cwd"))
+        if any(re.search(p, t, re.I) for p in ENGINE_FILES for t in (target, real)):   # a symlink or ../ can't hide factory state
             log({"at": datetime.now(timezone.utc).isoformat(), "tool": tool, "command": target[:500], "categories": ["factory-control"], "decision": "blocked",
                  "agent": event.get("agent_type") or event.get("agent_id")})
             return False, "Factory guard: only the engine writes factory state and approved memory; use the factory CLI."
-        m = WORKTREE_PATH.search(target)
-        if m:   # write attribution for concurrent stages: which role edited which run worktree
-            log({"kind": "write", "at": datetime.now(timezone.utc).isoformat(), "tool": tool, "path": target[:500],
+        m = WORKTREE_PATH.search(real) or WORKTREE_PATH.search(target)
+        if m:   # write attribution for concurrent stages: which role edited which run worktree (canonical paths)
+            log({"kind": "write", "at": datetime.now(timezone.utc).isoformat(), "tool": tool, "path": m.string[:500],
                  "agent": event.get("agent_type") or event.get("agent_id"), "state": m.group("state")})
     return True, ""
+
+def canonical(path, cwd=None):
+    """Absolute path with symlinks, `..` and Windows short names resolved, so equivalent spellings compare equal.
+    The file need not exist. Falls back to the text given when the path cannot be resolved."""
+    if not path: return path
+    try:
+        p = Path(path)
+        if not p.is_absolute():
+            if not cwd: return path
+            p = Path(cwd) / p
+        return str(p.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return path
 
 # <state>/worktrees/<run>/<repo>/...: the state directory owning a worktree path (isolated state directories have their own).
 WORKTREE_PATH = re.compile(r"^(?P<state>.+?)[\\/]worktrees[\\/](?P<run>[0-9a-f]{12})[\\/](?P<repo>[^\\/]+)[\\/]", re.I)

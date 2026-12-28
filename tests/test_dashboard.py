@@ -223,19 +223,68 @@ class ConcurrencyTests(Base):
         self.assertEqual(sorted(results), [200, 409, 409, 409, 409, 409])
         self.assertEqual(len(self.events("paused")), 1)
 
+def dir_link(link, target, test):
+    """A directory symlink, or on Windows without the symlink privilege a junction (resolved the same way)."""
+    try: link.symlink_to(target, target_is_directory=True); return
+    except (OSError, NotImplementedError) as e: err = e
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link)); return
+    test.skipTest(f"cannot create directory links here: {err}")
+
 class AttributionTests(Base):
-    def test_host_write_log_attributes_a_cross_repository_edit_between_concurrent_writers(self):
+    def cross_write(self, spell):
+        """backend-developer edits the frontend worktree (held by a concurrent stage) through the path `spell(fe)` gives.
+        The entry is routed like the hook does it: to <state>/audit/writes.jsonl of the state the guard names."""
         self.done("plan"); self.claim("be"); self.claim("fe")
         fe = Path(self.f.status(self.run)["repos"]["frontend"]["worktree"])
         (fe / "app/main.py").write_text("y = 2\n")
         log = []
-        allow, _ = guard({"tool_name": "Edit", "tool_input": {"file_path": str(fe / "app/main.py")}, "agent_type": "backend-developer"}, GOV, lambda *a: False, log.append)
-        self.assertTrue(allow); self.assertEqual((log[0]["kind"], log[0]["state"].lower()), ("write", str(self.state.resolve()).lower()))
-        entry = dict(log[0]); entry.pop("state")
-        (self.state / "audit").mkdir(exist_ok=True); (self.state / "audit/writes.jsonl").write_text(json.dumps(entry) + "\n")
+        allow, _ = guard({"tool_name": "Edit", "tool_input": {"file_path": str(spell(fe))}, "agent_type": "backend-developer"}, GOV, lambda *a: False, log.append)
+        self.assertTrue(allow); self.assertEqual(len(log), 1); self.assertEqual(log[0]["kind"], "write")
+        state = Path(log[0].pop("state"))
+        self.assertTrue(os.path.samefile(state, self.state))
+        self.assertEqual(state, self.state.resolve())          # canonical; Path equality folds case only on Windows
+        self.assertEqual(log[0]["path"], str((fe / "app/main.py").resolve()))
+        (state / "audit").mkdir(exist_ok=True); (state / "audit/writes.jsonl").write_text(json.dumps(log[0]) + "\n")
         self.assertEqual(self.finish("fe")["status"], "completed")
         s = self.finish("be")
         self.assertEqual(s["status"], "failed"); self.assertIn("host write log", s["output"])
+
+    def test_host_write_log_attributes_a_cross_repository_edit_between_concurrent_writers(self):
+        self.cross_write(lambda fe: fe / "app/main.py")
+
+    def test_equivalent_path_spelling_is_attributed(self):
+        self.cross_write(lambda fe: fe / "app" / ".." / "app" / "main.py")
+
+    def test_edit_through_a_symlink_is_attributed(self):
+        link = self.base / "alias"
+        def spell(fe):
+            dir_link(link, fe, self)
+            return link / "app/main.py"   # the text names no worktree; only the resolved path does
+        self.cross_write(spell)
+
+    def test_factory_state_cannot_be_written_through_a_symlink(self):
+        real = self.base / "proj/.factory"; real.mkdir(parents=True); link = self.base / "alias"
+        dir_link(link, real, self)
+        allow, reason = guard({"tool_name": "Write", "tool_input": {"file_path": str(link / "factory.db")}}, GOV, lambda *a: False, lambda e: None)
+        self.assertFalse(allow); self.assertIn("only the engine writes factory state", reason)
+
+class PathTests(unittest.TestCase):
+    def test_inside_compares_canonical_paths(self):
+        from factory.core import inside
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t) / "repo"; (root / "a").mkdir(parents=True); (Path(t) / "repo2").mkdir()
+            self.assertTrue(inside(root / "a" / ".." / "a" / "f.py", root))
+            self.assertTrue(inside(root, root))
+            self.assertFalse(inside(Path(t) / "repo2" / "f.py", root))   # a sibling sharing the prefix is outside
+            self.assertFalse(inside(root / ".." / "repo2" / "f.py", root))
+            self.assertFalse(inside(None, root))
+            upper = Path(str(root).upper()) / "a" / "f.py"
+            self.assertEqual(inside(upper, root), os.name == "nt")   # case folds only where paths are case-insensitive
+            link = Path(t) / "alias"
+            dir_link(link, root, self)
+            self.assertTrue(inside(link / "a" / "f.py", root))
 
 class AnalyticsTests(Base):
     def test_metrics_are_computed_from_recorded_times(self):

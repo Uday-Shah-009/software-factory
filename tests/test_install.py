@@ -1,7 +1,8 @@
 """V2 Phase 7: repository roles (monorepo, multi-repo), factory.local.yaml, onboarding, installer state and the
 dashboard launcher. Synthetic repositories in temporary folders only."""
-import json, socket, sqlite3, subprocess, sys, tempfile, unittest
+import json, os, socket, sqlite3, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 import yaml
 from factory import __version__, install, launch, onboard
 from factory.adapters import claude_code
@@ -234,7 +235,69 @@ class LauncherTests(unittest.TestCase):
                 blocker.close()
                 s = launch.stop(state)
             self.assertTrue(s["stopped"])
+            self.assertFalse(launch.alive(s["pid"]))   # the process itself has exited, not only the port
             self.assertIsNone(launch.probe(s["port"], 0.5))
+            self.assertFalse((state / "dashboard.json").exists())
+            self.assertEqual(launch.stop(state), {"stopped": False, "detail": "no dashboard recorded"})
+
+class StopTests(unittest.TestCase):
+    """launch.stop terminates only the recorded process, after the server on its port confirms that pid and state."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.state = Path(self.temp.name) / "state"; self.state.mkdir()
+        self.record = self.state / "dashboard.json"
+        self.record.write_text(json.dumps({"pid": 4242, "server_pid": 4243, "port": 65000, "root": "x"}), encoding="utf-8")
+        self.me = {"app": "software-factory", "state": launch.state_id(self.state), "pid": 4243}
+        self.kill = mock.patch.object(launch.os, "kill").start(); self.run_ = mock.patch.object(launch.subprocess, "run").start()
+    def tearDown(self):
+        mock.patch.stopall(); self.temp.cleanup()
+    def stop(self, alive, probe, busy=True, **kw):
+        """alive / probe: a fixed answer or a sequence of answers (the last one repeats)."""
+        def answers(x):
+            seq = list(x) if isinstance(x, list) else [x]
+            return lambda *a: seq.pop(0) if len(seq) > 1 else seq[0]
+        with mock.patch.object(launch, "alive", side_effect=answers(alive)), mock.patch.object(launch, "probe", side_effect=answers(probe)), \
+             mock.patch.object(launch, "busy", return_value=busy):
+            return launch.stop(self.state, **kw)
+    def killed(self): return self.kill.called or self.run_.called
+
+    def test_verified_server_is_terminated_and_waited_for(self):
+        # verified first; then the process stays alive for two polls and the port answers once more after it exits
+        s = self.stop([True, True, True, False], [self.me, self.me, None])
+        self.assertEqual((s["stopped"], s["pid"]), (True, 4242)); self.assertTrue(self.killed()); self.assertFalse(self.record.exists())
+
+    def test_record_without_server_pid_is_verified_by_state(self):
+        self.record.write_text(json.dumps({"pid": 4242, "port": 65000}), encoding="utf-8")
+        self.assertTrue(self.stop([True, False], [self.me, None])["stopped"]); self.assertTrue(self.killed())
+
+    def test_stale_record_of_a_dead_process_kills_nothing(self):
+        s = self.stop(False, self.me)
+        self.assertEqual((s["stopped"], s["stale"]), (False, True)); self.assertFalse(self.killed()); self.assertFalse(self.record.exists())
+
+    def test_reused_pid_serving_another_state_or_pid_is_not_killed(self):
+        for other in ({**self.me, "state": "0123456789abcdef"}, {**self.me, "pid": 999}, None):
+            with self.subTest(other=other):
+                self.record.write_text(json.dumps({"pid": 4242, "server_pid": 4243, "port": 65000}), encoding="utf-8")
+                s = self.stop(True, other, busy=other is not None)
+                self.assertEqual((s["stopped"], s["stale"]), (False, True)); self.assertFalse(self.killed()); self.assertFalse(self.record.exists())
+
+    def test_unanswering_program_on_the_port_is_never_killed(self):
+        s = self.stop(True, None, busy=True)
+        self.assertEqual((s["stopped"], s["error"]), (False, True)); self.assertIn("not stopping an unverified process", s["detail"])
+        self.assertFalse(self.killed()); self.assertTrue(self.record.exists())
+
+    def test_timeout_is_reported_and_the_record_kept(self):
+        s = self.stop(True, self.me, timeout=0.3)
+        self.assertEqual((s["stopped"], s["error"]), (False, True)); self.assertIn("did not exit within", s["detail"])
+        self.assertTrue(self.killed()); self.assertTrue(self.record.exists())
+
+class StopRealProcessTests(unittest.TestCase):
+    def test_a_real_unrelated_listener_on_the_recorded_port_survives(self):
+        # This test process listens on the port and is "the recorded pid": stop must refuse, or it would kill itself.
+        with tempfile.TemporaryDirectory() as t, socket.socket() as other:
+            other.bind(("127.0.0.1", 0)); other.listen(); port = other.getsockname()[1]
+            state = Path(t); (state / "dashboard.json").write_text(json.dumps({"pid": os.getpid(), "port": port}), encoding="utf-8")
+            s = launch.stop(state)
+            self.assertEqual((s["stopped"], s.get("error")), (False, True)); self.assertTrue((state / "dashboard.json").exists())
 
 
 class ExampleConfigTests(unittest.TestCase):
