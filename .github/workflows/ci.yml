@@ -1,0 +1,37 @@
+# Regression tests on every push and pull request. Synthetic repositories only: no secrets, no network services.
+name: ci
+on: [push, pull_request, workflow_dispatch]
+permissions: {contents: read}
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.13"]
+        include:                      # oldest supported pair and newest pair
+          - {python: "3.10", node: "20"}
+          - {python: "3.13", node: "22"}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - uses: actions/setup-node@v4
+        with: {node-version: "${{ matrix.node }}", cache: npm, cache-dependency-path: dashboard/package-lock.json}
+      - run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - name: Install (idempotent; run twice)
+        run: |
+          python setup.py --runtime none
+          python setup.py --runtime none
+        shell: bash
+      - name: Version and compatibility
+        shell: bash
+        run: |
+          if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv/Scripts/python.exe; fi
+          $PY -m factory version
+      - name: Unit and integration tests
+        shell: bash
+        run: |
+          if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv/Scripts/python.exe; fi
+          $PY -m unittest discover -s tests -t . -v

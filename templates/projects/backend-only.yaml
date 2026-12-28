@@ -1,0 +1,9 @@
+description: One backend or service repository (any language); backend workflows only
+architecture: single-repo
+stacks: {backend: "Python, Node.js, Go, Java or other"}
+repositories:
+  backend:
+    serves: [backend]
+    checks:
+      test: ["python", "-m", "pytest", "-q"]
+    protected: ["migrations/*", "*.sql"]

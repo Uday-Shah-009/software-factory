@@ -1,0 +1,16 @@
+description: React frontend and Express (Node.js) backend with PostgreSQL, in two repositories
+architecture: multi-repo
+stacks: {frontend: React (Vite), backend: Express (Node.js), database: PostgreSQL}
+repositories:
+  backend:
+    serves: [backend]
+    checks:
+      test: ["node", "node_modules/jest/bin/jest.js"]
+    dev: ["npm", "run", "dev"]
+    protected: ["migrations/*", "*.sql"]
+    requires: {env: [TEST_DATABASE_URL], services: [{name: postgres, host: 127.0.0.1, port: 5432}]}
+  frontend:
+    serves: [frontend]
+    checks:
+      test: ["node", "node_modules/vitest/vitest.mjs", "run"]
+    dev: ["npm", "run", "dev"]

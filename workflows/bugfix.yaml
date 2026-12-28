@@ -1,0 +1,55 @@
+# V2 Phase 2 workflow (active). Stages of repositories outside a run are pruned.
+name: bugfix
+# Bug fix: QA reproduces the bug on the unchanged code first (baseline), then the feature pipeline; QA verifies the fix and regressions.
+failurePolicy:
+  autoRepair: true
+  maxRepairRounds: 2
+stages:
+- {id: validate, type: agent, agent: spec-validator}
+- id: reproduce
+  type: agent
+  agent: qa
+  baseline: true
+  dependsOn: [validate]
+- id: impact
+  type: agent
+  agent: impact-analyst
+  dependsOn: [reproduce]
+- id: plan
+  type: agent
+  agent: planner
+  dependsOn: [impact]
+- id: contract-approval
+  type: approval
+  dependsOn: [plan]
+- id: backend
+  type: agent
+  agent: backend-developer
+  repo: backend
+  dependsOn: &id001 [contract-approval]
+- id: frontend
+  type: agent
+  agent: frontend-developer
+  repo: frontend
+  dependsOn: *id001
+- id: backend-tests
+  type: command
+  repo: backend
+  check: test
+  dependsOn: [backend]
+- id: frontend-tests
+  type: command
+  repo: frontend
+  check: test
+  dependsOn: [frontend]
+- id: integration
+  type: agent
+  agent: qa
+  dependsOn: [backend-tests, frontend-tests]
+- id: review
+  type: agent
+  agent: reviewer
+  dependsOn: [integration]
+- id: final-approval
+  type: approval
+  dependsOn: [review]

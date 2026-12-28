@@ -1,0 +1,107 @@
+# Operator-owned (V2 Phase 4). Budgets, role permissions and sensitive operations. Snapshotted into each new run;
+# runs created earlier keep the engine's built-in limits (3 attempts per stage, 2 repair rounds).
+#
+# enforcement: hard     -> the engine refuses new execution once exhausted (stage_minutes: post-execution for agents,
+#                          a subprocess timeout for command stages)
+#              advisory -> recorded and shown as a warning; execution continues
+# tokens / cost_usd are counted only from usage the runtime itself reports (runtimes.yaml capability token-telemetry /
+# cost-telemetry). Without that telemetry they are shown as "unmetered", never estimated.
+budgets:
+  agent_invocations: {limit: 40, enforcement: hard}
+  stage_attempts: {limit: 3, enforcement: hard}       # engine ceiling 3
+  repair_rounds: {limit: 2, enforcement: hard}        # engine ceiling 2
+  run_minutes: {limit: 4320, enforcement: advisory}   # 3 days wall clock, including time waiting for approvals
+  stage_minutes: {limit: 60, enforcement: advisory}
+  tokens: {limit: 3000000, enforcement: hard}
+  cost_usd: {limit: 25, enforcement: advisory}
+
+workflow_budgets:
+  feature: {agent_invocations: {limit: 60}}
+
+# Role permissions. writes: none = the stage may not change any worktree; own-repo = only the stage's repository.
+# tools are abstract classes (read, edit, shell, skill); the runtime adapter maps them to its own tools and the doctor
+# checks the role definitions against them. Checked by the engine after every agent stage (worktree content, HEAD,
+# branch and remotes compared with the state at claim).
+roles:
+  spec-validator: {writes: none, tools: [read]}
+  impact-analyst: {writes: none, tools: [read]}
+  planner: {writes: none, tools: [read]}
+  reviewer: {writes: none, tools: [read]}
+  qa: {writes: none, tools: [read, shell]}
+  backend-developer: {writes: own-repo, tools: [read, edit, shell]}
+  frontend-developer: {writes: own-repo, tools: [read, edit, shell, skill]}
+
+# Sensitive shell operations (regular expressions, case-insensitive). The runtime's pre-execution hook blocks them;
+# authorizable ones may run once after the operator grants it in their own terminal:
+#   python -m factory op authorize <category> --note "..." [--minutes 30]
+# Check commands in the registry that match any category are refused at preflight.
+# scope: factory (default) -> enforced only in factory-managed execution: a factory role subagent, a command, path or
+#                             cwd inside a factory worktree, or while any factory stage is running. Normal development
+#                             in this folder outside factory execution is not restricted.
+#        agent             -> enforced only for a factory role subagent or a command/cwd in or naming a factory worktree
+#                             (not merely because a stage is running): the operator's own controller commands still work.
+#        always            -> enforced for every session in this folder.
+sensitive:
+  destructive-git:
+    authorizable: false
+    patterns:
+      - '\bgit\b.*\bpush\b.*(--force\b|-f\b|--force-with-lease|--delete\b|\s:\S)'
+      - '\bgit\b.*\breset\b.*--hard'
+      - '\bgit\b.*\bclean\b.*-[a-z]*f'
+      - '\bgit\b.*\bbranch\b.*\s-D\b'
+      - '\bgit\b.*\b(filter-branch|filter-repo|update-ref\s+-d|reflog\s+expire)\b'
+      - '\bgit\b.*\b(rebase|commit\s+--amend)\b'
+      - '\bgit\b.*\bcheckout\b.*\s--\s+\.'
+      - '\bgit\b.*\brestore\b'
+      - '\bgit\b.*\bstash\b(?!\s+(list|show)\b)'
+      - '\bgit\b.*\bworktree\s+(remove|prune)\b'
+      - '\bgit\b.*\bgc\b.*--prune'
+  remote-write:
+    authorizable: true
+    patterns:
+      - '\bgit\b.*\bpush\b'
+      - '\bgh\s+(pr\s+(create|merge|close|edit|review)|release|repo\s+(create|delete|edit)|api\b.*(-X|--method)\s*(POST|PUT|PATCH|DELETE))'
+      - '\b(npm|pnpm|yarn)\s+publish\b'
+      - '\b(twine\s+upload|cargo\s+publish|docker\s+push|gem\s+push)\b'
+  migration:
+    authorizable: true
+    patterns:
+      - '\balembic\b.*\b(upgrade|downgrade|stamp)\b'
+      - '\b(manage\.py|django-admin)\s+migrate\b'
+      - '\b(prisma\s+(migrate|db\s+push)|knex\s+migrate|sequelize\s+db:migrate|flyway|liquibase)\b'
+      - '\b(psql|pg_restore)\b.*\b(alter|drop|create)\s+(table|schema|database|index|role)\b'
+      - '\b(drop|truncate)\s+(table|database|schema)\b'
+  production:
+    authorizable: false
+    patterns:
+      - '\b(kubectl|helm|terraform\s+(apply|destroy)|pulumi\s+up|ansible-playbook)\b'
+      - '\b(aws|gcloud|az)\s+\S'
+      - '\b(heroku|flyctl|fly\s+deploy|vercel\s+.*--prod|netlify\s+deploy\s+.*--prod)\b'
+      - '(--env|--environment|--stage|NODE_ENV|APP_ENV)[= ]+prod(uction)?\b'
+  factory-control:
+    # Agents and the controller may not grant themselves authorizations or rewrite factory state behind the engine.
+    authorizable: false
+    scope: always
+    patterns:
+      - '-m\s+factory\s+op\s+authorize\b'
+      - '(^|[;&|(]\s*)sqlite3(\.exe)?\s+\S*factory\.db'      # the sqlite3 command-line tool on the state DB
+      - 'factory\.db.*\b(update\s+\w+\s+set|delete\s+from|insert\s+(or\s+\w+\s+)?into|drop\s+table|alter\s+table|replace\s+into)\b'
+
+  factory-approvals:
+    # Checkpoint and memory decisions belong to the operator. Blocks role agents (and commands run in or naming a
+    # factory worktree) from the approval CLI and the dashboard API's token and decision endpoints. scope: agent
+    # leaves the operator's own /factory approve working, also while other stages run. Text matching only: a script
+    # file or other indirection gets past it, and any process of your user can still reach the CLI and the API.
+    authorizable: false
+    scope: agent
+    patterns:
+      - '-m\s*factory(\.__main__)?\s+(op\s+)?(approve|reject|checkpoint)\b'
+      - '-m\s*factory(\.__main__)?\s+memory\s+(show|approve|reject)\b'
+      - '/api/(session\b|tasks/[^/\s]+/checkpoint/|memory/[^/\s]+/(show|approve|reject))'
+
+# Parallel execution (V2 Phase 5). At most max_stages stages of one run run at once, and only when the run's runtime
+# advertises parallel-stages (otherwise serial). Stages never share a write: implementers lock their repository,
+# tests and read-only roles take shared read locks (and need the revision unchanged when they report), and stages that
+# use a declared service (requires.services) or a stage `resources:` name hold it exclusively, across runs.
+concurrency:
+  max_stages: 2

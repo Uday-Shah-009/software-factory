@@ -1,0 +1,13 @@
+project:
+  name: Todo app
+  description: Task list with due dates
+  architecture: multi-repo
+  template: react-fastapi-postgres
+  stacks: {frontend: React (Vite), backend: FastAPI (Python), database: PostgreSQL}
+  dev:
+    backend: ["python", "-m", "uvicorn", "app.main:app", "--reload"]
+    frontend: ["npm", "run", "dev"]
+approvals:
+  gates: [impact-approval]
+testing:
+  gates: [e2e]

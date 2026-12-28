@@ -1,0 +1,17 @@
+description: Several service repositories behind one or more frontends; each service gets its own implementation and test stages
+architecture: multi-repo
+stacks: {frontend: "any", backend: "several services"}
+repositories:
+  api-gateway:
+    serves: [backend]
+    checks:
+      test: ["python", "-m", "pytest", "-q"]
+  orders-service:
+    serves: [backend]
+    checks:
+      test: ["python", "-m", "pytest", "-q"]
+    protected: ["migrations/*"]
+  web:
+    serves: [frontend]
+    checks:
+      test: ["npm", "test", "--", "--run"]

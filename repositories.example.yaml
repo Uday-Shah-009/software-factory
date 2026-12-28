@@ -1,0 +1,16 @@
+# Copy to repositories.local.yaml, then edit paths and test commands.
+repositories:
+  backend:
+    path: "../enterprise-backend"
+    base: HEAD
+    checks:
+      test: ["python", "-m", "pytest", "-q"]
+    # Optional: checked before command stages (env presence only; loopback services only).
+    # requires:
+    #   env: ["TEST_DATABASE_URL"]
+    #   services: [{name: db, host: 127.0.0.1, port: 5432}]
+  frontend:
+    path: "../crm-frontend"
+    base: HEAD
+    checks:
+      test: ["npm", "test", "--", "--run"]

@@ -1,0 +1,11 @@
+{
+  "project": {"name": "Todo app", "description": "Task list with due dates", "architecture": "multi-repo", "template": "react-fastapi-postgres"},
+  "repositories": [
+    {"name": "backend", "path": "/path/to/my-api", "base": "main", "checks": {"test": ["python", "-m", "pytest", "-q"]}},
+    {"name": "frontend", "path": "/path/to/my-web", "base": "main",
+     "checks": {"test": ["node", "node_modules/vitest/vitest.mjs", "run"], "e2e": ["node", "node_modules/@playwright/test/cli.js", "test"]}}
+  ],
+  "approvals": {"gates": ["impact-approval"]},
+  "governance": {"budgets": {"cost_usd": {"limit": 10}}},
+  "testing": {"gates": ["e2e"]}
+}

@@ -1,0 +1,9 @@
+description: One frontend repository (any framework); frontend workflows only
+architecture: single-repo
+stacks: {frontend: "React, Vue, Svelte, Angular or other"}
+repositories:
+  frontend:
+    serves: [frontend]
+    checks:
+      test: ["npm", "test", "--", "--run"]
+    dev: ["npm", "run", "dev"]

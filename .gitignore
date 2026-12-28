@@ -1,0 +1,38 @@
+# Local state, environments and build output
+.venv/
+.factory/
+__pycache__/
+*.pyc
+dashboard/node_modules/
+dashboard/dist/
+dashboard/e2e/shots/
+
+# Operator-owned project configuration (written by /factory setup; never distributed)
+repositories.local.yaml
+factory.local.yaml
+factory.local.*.yaml.bak
+!examples/configs/*/repositories.local.yaml
+!examples/configs/*/factory.local.yaml
+.mcp.json
+
+# Machine-specific runtime settings (absolute paths of this checkout)
+.claude/settings.json
+.claude/settings.local.json
+
+# Project knowledge, approved memory and task specs belong to the project, not the factory
+knowledge/*
+!knowledge/README.md
+tasks/*
+!tasks/README.md
+
+# Pilots, credentials and temporary files
+pilot/
+.env
+.env.*
+*.pem
+*.key
+secrets/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

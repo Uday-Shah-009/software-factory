@@ -1,0 +1,11 @@
+description: One repository holding frontend and backend; one worktree per run, implementers take turns on it
+architecture: monorepo
+stacks: {frontend: React, backend: "any"}
+repositories:
+  app:
+    serves: [backend, frontend]
+    checks:
+      # <check>-<slot> commands are used by that slot's stages; plain <check> is the fallback.
+      test-backend: ["python", "-m", "pytest", "-q", "backend"]
+      test-frontend: ["npm", "--prefix", "frontend", "test", "--", "--run"]
+    protected: ["backend/migrations/*", "*.sql"]

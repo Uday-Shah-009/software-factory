@@ -1,0 +1,27 @@
+# Operator-owned (V2 Phase 4). Runtimes are agent hosts (Claude Code today; Codex, Antigravity, ... later). The engine
+# treats runtime names, model ids and capabilities as opaque strings: it selects a tier, maps it to this runtime's
+# model, and records the choice. It never switches a run to another runtime; models fall back only within one runtime.
+default: claude-code
+tiers: [fast, standard, deep]   # ordered, lowest first
+
+runtimes:
+  claude-code:
+    # subagents: separate agent per stage; tool-restrictions: per-role tool lists; pre-tool-hooks: commands are checked
+    # before they run; token-telemetry: the host reports tokens per subagent (task notification usage).
+    # parallel-stages: the host can run several subagents at once (background agents) and report each separately.
+    capabilities: [subagents, tool-restrictions, pre-tool-hooks, token-telemetry, parallel-stages]
+    models: {fast: haiku, standard: sonnet, deep: opus}   # aliases of the host's Agent tool
+    default_tier: standard
+
+selection:
+  default_tier: standard
+  agents: {spec-validator: standard, impact-analyst: deep, planner: deep, reviewer: deep, qa: standard, backend-developer: standard, frontend-developer: standard}
+  risks: {security: deep, database-schema: deep, uncertain: deep}
+  complexity: {high: deep}
+
+# Capabilities a runtime must have to run a role (checked when a run is created and at every claim).
+requires:
+  all: [subagents]
+  backend-developer: [tool-restrictions, pre-tool-hooks]
+  frontend-developer: [tool-restrictions, pre-tool-hooks]
+  qa: [tool-restrictions, pre-tool-hooks]

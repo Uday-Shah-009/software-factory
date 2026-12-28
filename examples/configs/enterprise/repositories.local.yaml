@@ -1,0 +1,22 @@
+repositories:
+  api-gateway:
+    path: "/path/to/api-gateway"
+    base: main
+    serves: ["backend"]
+    checks:
+      test: ["python", "-m", "pytest", "-q"]
+      security: ["python", "-m", "bandit", "-q", "-r", "src"]
+  orders-service:
+    path: "/path/to/orders-service"
+    base: main
+    serves: ["backend"]
+    protected: ["migrations/*", "src/shared/*"]
+    checks:
+      test: ["python", "-m", "pytest", "-q"]
+      security: ["python", "-m", "bandit", "-q", "-r", "src"]
+  web:
+    path: "/path/to/web"
+    base: main
+    serves: ["frontend"]
+    checks:
+      test: ["node", "node_modules/vitest/vitest.mjs", "run"]

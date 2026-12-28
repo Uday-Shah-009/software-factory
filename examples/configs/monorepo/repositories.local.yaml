@@ -1,0 +1,9 @@
+repositories:
+  app:
+    path: "/path/to/my-monorepo"
+    base: main
+    serves: ["backend", "frontend"]
+    protected: ["backend/migrations/*", "*.sql"]
+    checks:
+      test-backend: ["python", "-m", "pytest", "-q", "backend"]
+      test-frontend: ["node", "frontend/node_modules/vitest/vitest.mjs", "run", "--root", "frontend"]

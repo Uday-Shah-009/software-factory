@@ -1,0 +1,60 @@
+# V2 Phase 2 routing policy (active).
+# Operator-owned. The AI classifier proposes an intent and risk flags; the engine applies these rules.
+# The intent picks the base route and workflow. Each risk adds gate stages to that workflow (overrides included);
+# risks never remove or replace stages. To lower a gate, edit this file.
+
+intents:
+  new-feature: feature
+  modification: feature
+  bug-fix: bugfix
+  refactor: refactor
+  performance: performance
+
+routes:
+  feature:
+    # Exact repo sets keep the V1 workflows: backend-only, frontend-only, full-stack.
+    workflow: {backend: backend, frontend: frontend, "backend,frontend": feature}
+    require: {approvals: 2}
+  bugfix:
+    workflow: bugfix
+    require: {approvals: 2, stages: [reproduce]}
+  refactor:
+    workflow: refactor
+    require: {approvals: 2}
+  performance:
+    workflow: performance
+    require: {approvals: 2, stages: [baseline-measure]}
+
+# Spliced in this order, right after the first anchor that exists; the gate takes over the anchor's dependents.
+gates:
+  impact-approval: {type: approval, after: [impact]}                    # operator approves the impact report before planning
+  schema-approval: {type: approval, after: [contract-approval, approve-plan], noteRequired: true}
+  security-review: {type: agent, agent: reviewer, after: [review]}
+  security-approval: {type: approval, after: [security-review]}
+
+# Path patterns match paths under "## Affected components" and the direct importers of those files (dependency graph);
+# they add the risk's gates. Keywords elsewhere in the spec (not Non-goals or Open questions) are advisory only.
+# Conservative examples: replace with your real shared-module and security paths.
+risks:
+  security:
+    label: security-critical
+    paths: ["*/auth/*", "*/access_control/*", "*/permissions/*", "*/security/*"]
+    keywords: [authentication, authorization, password, access control, permission, encryption, secret, api key, access token]
+    gates: [impact-approval, security-review, security-approval]
+  shared-module:
+    label: cross-module
+    paths: ["*/notifications/*", "*/shared/*", "*/common/*"]
+    keywords: [shared module, all applications, cross-module]
+    gates: [impact-approval]
+  database-schema:
+    # Operator-approved schema path: agents never write or apply migrations (blocked paths). The operator applies the
+    # change outside the factory (or confirms it was applied earlier) and approves schema-approval with a note
+    # saying what was applied and where, before any implementation stage starts.
+    label: schema-change
+    paths: ["*/alembic/*", "*/migrations/*", "*/schema.sql", "*.sql"]
+    keywords: [migration, alter table, new column, schema change]
+    gates: [impact-approval, schema-approval]
+  uncertain:
+    # Raised by the engine when no Affected-components path exists in the repositories, or by impact analysis.
+    label: needs-investigation
+    gates: [impact-approval]

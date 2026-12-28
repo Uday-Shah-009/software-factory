@@ -1,0 +1,62 @@
+# V2 Phase 2 workflow (active). Stages of repositories outside a run are pruned.
+name: refactor
+# Refactor: behaviour unchanged. Each repo's tests must pass on the unchanged code (baseline) before implementation and again after.
+failurePolicy:
+  autoRepair: true
+  maxRepairRounds: 2
+stages:
+- {id: validate, type: agent, agent: spec-validator}
+- id: impact
+  type: agent
+  agent: impact-analyst
+  dependsOn: [validate]
+- id: plan
+  type: agent
+  agent: planner
+  dependsOn: [impact]
+- id: contract-approval
+  type: approval
+  dependsOn: [plan]
+- id: baseline-backend-tests
+  type: command
+  repo: backend
+  check: test
+  baseline: true
+  dependsOn: [contract-approval]
+- id: baseline-frontend-tests
+  type: command
+  repo: frontend
+  check: test
+  baseline: true
+  dependsOn: [contract-approval]
+- id: backend
+  type: agent
+  agent: backend-developer
+  repo: backend
+  dependsOn: [contract-approval, baseline-backend-tests]
+- id: frontend
+  type: agent
+  agent: frontend-developer
+  repo: frontend
+  dependsOn: [contract-approval, baseline-frontend-tests]
+- id: backend-tests
+  type: command
+  repo: backend
+  check: test
+  dependsOn: [backend]
+- id: frontend-tests
+  type: command
+  repo: frontend
+  check: test
+  dependsOn: [frontend]
+- id: integration
+  type: agent
+  agent: qa
+  dependsOn: [backend-tests, frontend-tests]
+- id: review
+  type: agent
+  agent: reviewer
+  dependsOn: [integration]
+- id: final-approval
+  type: approval
+  dependsOn: [review]
