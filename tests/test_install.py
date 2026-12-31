@@ -63,21 +63,23 @@ class RunTests(unittest.TestCase):
     def tearDown(self): self.f.close(); self.temp.cleanup()
 
     def test_monorepo_full_stack_run_with_local_gates(self):
-        (self.root / "factory.local.yaml").write_text(yaml.safe_dump({"project": {"name": "Mono"}, "approvals": {"gates": ["impact-approval"]}, "testing": {"gates": ["e2e"]}}))
+        (self.root / "factory.local.yaml").write_text(yaml.safe_dump({"project": {"name": "Mono"}, "testing": {"gates": ["e2e"]}}))
         r = self.f.intake("new-feature", "Mono thing", ["app"], spec("- app: `app/routes/todos.py`"), config_file=self.cfg, tasks_dir=self.base / "tasks")
         st = self.f.status(r["run"])
         ids = [s["id"] for s in st["stages"]]
         self.assertEqual(st["workflow"], "feature")  # slots backend+frontend
-        self.assertIn("impact-approval", ids); self.assertIn("app-e2e", ids)
+        self.assertIn("app-e2e", ids)
         self.assertEqual(list(st["repos"]), ["app"])  # one worktree
         self.assertTrue(Path(st["repos"]["app"]["worktree"]).is_dir())
         self.assertEqual({s["repo"] for s in st["stages"] if s.get("repo")}, {"app"})
-        self.assertIn("factory.local.yaml always adds impact-approval", " ".join(st["routing"]["reasons"]))
 
-    def test_unknown_local_gate_refused(self):
-        (self.root / "factory.local.yaml").write_text(yaml.safe_dump({"approvals": {"gates": ["skip-everything"]}}))
-        with self.assertRaisesRegex(ValueError, "unknown gates"):
-            self.f.plan_route("new-feature", ["app"], spec("- app: `app/routes/todos.py`"), config_file=self.cfg)
+    def test_removed_local_settings_are_refused_not_ignored(self):
+        for local in ({"approvals": {"gates": ["impact-approval"]}}, {"governance": {"concurrency": {"max_stages": 2}}}):
+            with self.subTest(local=local):
+                (self.root / "factory.local.yaml").write_text(yaml.safe_dump(local))
+                with self.assertRaisesRegex(ValueError, "removed in V2.2"):
+                    self.f.intake("new-feature", "Removed " + next(iter(local)), ["app"], spec("- app: `app/routes/todos.py`"), config_file=self.cfg, tasks_dir=self.base / "tasks")
+                self.assertEqual(self.f.runs(), [])
 
 class LocalConfigTests(unittest.TestCase):
     def setUp(self):
@@ -109,7 +111,7 @@ class OnboardingTests(unittest.TestCase):
         self.answers = {"project": {"name": "Demo", "description": "Disposable", "template": "react-fastapi-postgres"},
                         "repositories": [{"name": "backend", "path": str(self.api), "checks": {"test": OK}},
                                          {"name": "frontend", "path": str(self.web), "checks": {"test": OK}, "dev": ["npm", "run", "dev"]}],
-                        "approvals": {"gates": ["impact-approval"]}, "governance": {"budgets": {"cost_usd": {"limit": 10}}}, "testing": {"gates": ["e2e"], "mcp": ["testsprite"]}}
+                        "governance": {"budgets": {"cost_usd": {"limit": 10}}}, "testing": {"gates": ["e2e"], "mcp": ["testsprite"]}}
         self.cfg = self.root / "repositories.local.yaml"
     def tearDown(self): self.temp.cleanup()
 
@@ -147,7 +149,7 @@ class OnboardingTests(unittest.TestCase):
 
     def test_invalid_answers(self):
         for bad, msg in ((({"project": {}}), "name"), ({"project": {"name": "x", "template": "nope"}}, "Unknown template"),
-                         ({"project": {"name": "x"}, "approvals": {"gates": ["nope"]}}, "Unknown approval gates"),
+                         ({"project": {"name": "x"}, "approvals": {"gates": ["impact-approval"]}}, "removed in V2.2"),
                          ({"project": {"name": "x"}, "governance": {"sensitive": {}}}, "may only set")):
             with self.assertRaisesRegex(ValueError, msg): onboard.plan(self.root, bad)
 

@@ -24,7 +24,7 @@ def _entry(name, given, template):
     e = {**base, **{k: v for k, v in given.items() if v not in (None, "", [], {})}}
     if not e.get("path"): raise ValueError(f"Repository '{name}' needs a path")
     return {"path": Path(e["path"]).expanduser().resolve().as_posix(), "base": e.get("base") or "HEAD", "checks": e.get("checks") or {},
-            **{k: e[k] for k in ("requires", "serves", "protected") if e.get(k)}}, e.get("dev")
+            **{k: e[k] for k in ("requires", "serves", "protected", "setup", "env_files") if e.get(k)}}, e.get("dev")
 
 def plan(root, answers, config=None, replace=False):
     """Validate the answers; returns what apply would do. Writes nothing."""
@@ -55,11 +55,8 @@ def plan(root, answers, config=None, replace=False):
         repos.append({"name": name, "action": "fail" if checks else "append", "entry": entry, **({"detail": "; ".join(f"{i['name']}: {i['detail']}" for i in checks)} if checks else {})})
     served = sorted({s for r in repos for s in r["entry"].get("serves") or [r["name"]]} | {s for k, v in existing.items() for s in ((v or {}).get("serves") or [k])})
     local = {"project": {k: v for k, v in {**proj, "dev": dev or None}.items() if v not in (None, "", {}, [])}}
-    for key in ("approvals", "governance", "testing"):
+    for key in ("approvals", "governance", "testing"):   # approvals: refused by check_local (removed in V2.2)
         if answers.get(key): local[key] = answers[key]
-    gates = set((_load(root, "routing.yaml") or {}).get("gates") or {})
-    unknown = set((local.get("approvals") or {}).get("gates") or []) - gates
-    if unknown: raise ValueError("Unknown approval gates: " + ", ".join(sorted(unknown)) + f" (routing.yaml defines: {', '.join(sorted(gates)) or 'none'})")
     if local.get("governance"): validate_governance(apply_local(_load(root, "governance.yaml") or {}, local["governance"]))
     target = root / "factory.local.yaml"
     check_local(local)

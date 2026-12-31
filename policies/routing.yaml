@@ -4,8 +4,7 @@
 # risks never remove or replace stages. To lower a gate, edit this file.
 # Every implementation route has exactly two normal human review points: the plan review (approval stage with
 # review: plan, before any implementation) and the final review (review: final, after every other stage). Risks add
-# automated quality gates, not routine approvals; their findings are shown at those two reviews. Extra approval gates
-# remain available to the operator through factory.local.yaml approvals.gates (impact-approval, security-approval).
+# automated quality gates, not routine approvals; their findings are shown at those two reviews.
 
 intents:
   new-feature: feature
@@ -39,9 +38,6 @@ gates:
   # generated it and before the tests that need it.
   db-prerequisites: {type: command, repo: backend, check: db-prereq, after: [validate]}
   db-migrate: {type: command, repo: backend, check: db-migrate, after: [backend, implement]}
-  # Opt-in approval gates (factory.local.yaml approvals.gates); not added by any risk.
-  impact-approval: {type: approval, after: [impact]}                    # operator approves the impact report before planning
-  security-approval: {type: approval, after: [security-review, review]}
 
 # Path patterns match paths under "## Affected components" and the direct importers of those files (dependency graph);
 # they add the risk's gates. Keywords elsewhere in the spec (not Non-goals or Open questions) are advisory only.

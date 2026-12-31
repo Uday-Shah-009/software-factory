@@ -2,13 +2,10 @@ project:
   name: Commerce platform
   architecture: multi-repo
   template: multi-repo-enterprise
-approvals:
-  gates: [impact-approval]
 governance:
   budgets:
     agent_invocations: {limit: 80}
     cost_usd: {limit: 15, enforcement: advisory}
-  concurrency: {max_stages: 2}
 testing:
   gates: [security]
   mcp: [testsprite]

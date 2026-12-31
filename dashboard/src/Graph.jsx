@@ -19,7 +19,7 @@ function layout(nodes) {
 }
 
 const flagText = (n) =>
-  [n.parallel_with?.length && 'parallel', n.repaired && 'auto-repaired', n.invalidated && 'invalidated', n.superseded && 'superseded', n.violations && 'violation']
+  [n.repaired && 'auto-repaired', n.invalidated && 'invalidated', n.superseded && 'superseded', n.violations && 'violation']
     .filter(Boolean);
 
 export function WorkflowGraph({ taskRef }) {
@@ -34,7 +34,7 @@ export function WorkflowGraph({ taskRef }) {
           <>
             <div className="legend">
               {['completed', 'running', 'ready', 'pending', 'failed', 'blocked'].map((s) => <Badge key={s} s={s} />)}
-              <span className="legendNote">◆ approval · ⇉ parallel · ↻ auto-repaired · ⚠ invalidated or violation</span>
+              <span className="legendNote">◆ approval · ↻ auto-repaired · ⚠ invalidated or violation</span>
             </div>
             <div className="graphWrap">
               <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={'Workflow of ' + g.title}>
@@ -60,7 +60,7 @@ export function WorkflowGraph({ taskRef }) {
                         {n.status}{n.attempt > 1 ? ' · try ' + n.attempt : ''}{n.duration != null ? ' · ' + dur(n.duration) : ''}
                       </text>
                       <text x={W - 10} y="22" textAnchor="end" className="gflags">
-                        {(n.parallel_with?.length ? '⇉' : '') + (n.repaired ? '↻' : '') + (n.invalidated || n.violations ? '⚠' : '')}
+                        {(n.repaired ? '↻' : '') + (n.invalidated || n.violations ? '⚠' : '')}
                       </text>
                     </g>
                   );

@@ -14,3 +14,8 @@ repositories:
     base: HEAD
     checks:
       test: ["npm", "test", "--", "--run"]
+    # Optional: prepare each new run worktree (argv lists, no shell; on Windows use node + npm-cli.js, not npm.cmd).
+    # setup:
+    #   - ["node", "C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js", "ci"]
+    # Optional: git-ignored files copied from this checkout into each worktree (agents there can read them).
+    # env_files: [".env"]

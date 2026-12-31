@@ -57,22 +57,25 @@ def _load(root, name):
     if not isinstance(data, dict): raise ValueError(f"policies/{name} must be a mapping")
     return data
 
-LOCAL_KEYS = {"project", "approvals", "governance", "testing"}
+LOCAL_KEYS = {"project", "governance", "testing"}
+REMOVED = "was removed in V2.2 (feature freeze: every run has exactly a plan review and a final review, and stages run one at a time); delete it from factory.local.yaml"
 
 def load_local(root):
     """factory.local.yaml: the developer's own project settings written by onboarding (gitignored). It can add
-    approval gates and test checks, and override governance values; it never removes workflow stages."""
+    test checks and override governance budgets; it never removes workflow stages."""
     path = Path(root) / "factory.local.yaml"
     if not path.is_file(): return {}
     return check_local(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
 
 def check_local(data):
+    if isinstance(data, dict) and "approvals" in data: raise ValueError("factory.local.yaml approvals.gates " + REMOVED)
+    if isinstance(data, dict) and "concurrency" in (data.get("governance") or {}): raise ValueError("factory.local.yaml governance.concurrency " + REMOVED)
     if not isinstance(data, dict) or set(data) - LOCAL_KEYS:
         raise ValueError("factory.local.yaml must be a mapping with keys: " + ", ".join(sorted(LOCAL_KEYS)))
-    extra = set(data.get("governance") or {}) - {"budgets", "workflow_budgets", "concurrency"}
+    extra = set(data.get("governance") or {}) - {"budgets", "workflow_budgets"}
     if extra:  # roles and sensitive categories are security policy: only policies/governance.yaml may change them
-        raise ValueError("factory.local.yaml governance may only set budgets, workflow_budgets and concurrency (not: " + ", ".join(sorted(extra)) + ")")
-    for key, kind in (("approvals", "gates"), ("testing", "gates"), ("testing", "mcp")):
+        raise ValueError("factory.local.yaml governance may only set budgets and workflow_budgets (not: " + ", ".join(sorted(extra)) + ")")
+    for key, kind in (("testing", "gates"), ("testing", "mcp")):
         v = (data.get(key) or {}).get(kind, [])
         if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v): raise ValueError(f"factory.local.yaml {key}.{kind} must be a list of names")
     return data
@@ -116,8 +119,9 @@ def _budget(name, b):
         raise ValueError(f"Budget {name} may not exceed the engine limit")
 
 def validate_governance(g):
-    if set(g) - {"budgets", "workflow_budgets", "roles", "sensitive", "concurrency"}:
-        raise ValueError("governance.yaml allows budgets, workflow_budgets, roles, sensitive, concurrency")
+    if "concurrency" in g: raise ValueError("governance.yaml concurrency " + REMOVED.replace("factory.local.yaml", "policies/governance.yaml"))
+    if set(g) - {"budgets", "workflow_budgets", "roles", "sensitive"}:
+        raise ValueError("governance.yaml allows budgets, workflow_budgets, roles, sensitive")
     for name, b in (g.get("budgets") or {}).items():
         if name not in BUDGETS: raise ValueError("Unknown budget: " + name)
         _budget(name, b)
@@ -134,11 +138,6 @@ def validate_governance(g):
         if c.get("scope", "factory") not in ("factory", "agent", "always"):
             raise ValueError(f"Sensitive category {cat}: scope must be factory, agent or always")
         for p in c["patterns"]: re.compile(p)
-    conc = g.get("concurrency")
-    if conc is not None:
-        n = conc.get("max_stages") if isinstance(conc, dict) else None
-        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 8:
-            raise ValueError("concurrency.max_stages must be an integer 1-8")
     return g
 
 def validate_runtimes(rt):

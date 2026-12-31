@@ -56,16 +56,15 @@ Policies are operator-owned: `policies/governance.yaml` (budgets, per-role permi
 | Sensitive shell commands, writes to factory state | guard hook, before the call | host-enforced, text-pattern based |
 | Migrations, remote writes | blocked unless a single-use operator grant exists | host-enforced plus operator grant |
 | Destructive Git, production access | always blocked through the factory | host-enforced, text-pattern based |
-| Write scope (`none`/`own-repo`), unchanged HEAD/branch/remotes, protected paths | compared at `report` against the state recorded at `claim` | post-execution: detects, cannot prevent |
+| Write scope (`none`/`own-repo`), main checkouts and factory files unchanged, unchanged HEAD/branch/remotes, protected paths | compared at `report` against the state recorded at `claim` | post-execution: detects, cannot prevent |
 | Secret content | regex patterns plus exact values of env vars named in `requires.env`, redacted from context packages, sidecars, memory proposals (refused), hook logs and audit exports | best effort |
 | Schema migrations | versioned, additive (`PRAGMA user_version`), backup to `<state>/backups/` first, existing rows verified unchanged before commit | engine-enforced |
 
-## Parallel execution contract (V2 Phase 5)
-- A runtime declares `parallel-stages` in `policies/runtimes.yaml` only if it can run several agents at once. Without it, or for runs created before Phase 5, the engine's limit is 1 and every stage runs serially, whatever governance says.
-- `F schedule <run>` returns `{limit, reason, running, claimable, waiting[{stage, reason}], checkpoints}`. It is a proposal; `F claim` decides atomically and may still refuse (`Concurrency limit reached`, `Resource busy`, `Budget exhausted`), using no attempt.
-- Locks: an implementer holds a write lock on its repository; commands and read-only roles hold read locks on theirs; services a repository `requires` and a stage's `resources:` are exclusive across all runs. Locks are released on report, abandon, invalidation and `recover`.
-- `F report ... --attempt N` binds a result to its claim. Required for re-run stages in parallel runs; a superseded or duplicate result is rejected and recorded as `stale-result`.
-- Repairs no longer wait for other stages: running stages downstream of the reopened one are superseded (`superseded` in the result) and their locks released. The adapter must drop those agents' output.
+## Stage execution contract
+- Stages of a run execute one at a time (parallel execution was removed in V2.2). `F next <run>` lists the ready stages; `F claim` decides atomically and may refuse (another stage still running, `Resource busy`, `Budget exhausted`), using no attempt.
+- Locks: services a repository `requires` and a stage's `resources:` are exclusive across all runs. Locks are released on report, abandon, invalidation and `recover`.
+- `F report ... --attempt N` binds a result to its claim (optional); a superseded or duplicate result is rejected and recorded as `stale-result`.
+- Isolation: at claim the engine records what an agent stage may not change (main checkouts, the run's other worktrees, copied env files, operator-owned factory files) and fails the stage at report if any changed. A runtime's pre-tool hook should also refuse a role's file edits outside its running stage's worktree (`assigned_worktrees` in the Claude Code adapter).
 - `F recover <run>` after an interruption: command stages whose process is gone become failed (retryable); agent stages are listed under `needs_operator` for an explicit abandon.
 
 ## Publishing contract (V2 Phase 5, optional)

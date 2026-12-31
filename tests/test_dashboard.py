@@ -30,8 +30,7 @@ class Base(unittest.TestCase):
         (root / "workflows").mkdir(parents=True); (root / "workflows/dash.yaml").write_text(yaml.safe_dump(WORKFLOW))
         (root / "policies").mkdir(); shutil.copy(ROOT / "policies/default.yaml", root / "policies")
         if self.governed:
-            g = json.loads(json.dumps(GOV)); g["concurrency"] = {"max_stages": 2}
-            (root / "policies/governance.yaml").write_text(yaml.safe_dump(g)); shutil.copy(ROOT / "policies/runtimes.yaml", root / "policies")
+            (root / "policies/governance.yaml").write_text(yaml.safe_dump(GOV)); shutil.copy(ROOT / "policies/runtimes.yaml", root / "policies")
         (root / "knowledge").mkdir(); (root / "knowledge/notes.md").write_text("# Notes\nConventions.\n")
         repos = {}
         for name in ("backend", "frontend"):
@@ -91,19 +90,18 @@ class ReadTests(Base):
         code, body = self.call("/api/runtimes")
         rt = next(r for r in body["runtimes"] if r["name"] == "claude-code")
         self.assertFalse(body["can_launch_agents"])
-        self.assertEqual(rt["connection"], "no live connection"); self.assertIn("parallel-stages", rt["capabilities"])
+        self.assertEqual(rt["connection"], "no live connection")
         self.assertTrue(rt["adapter"]); self.assertEqual(rt["models"]["deep"], "opus")
         self.claim("plan")
         rt = next(r for r in self.call("/api/runtimes")[1]["runtimes"] if r["name"] == "claude-code")
         self.assertEqual(rt["connection"], "executing"); self.assertEqual(rt["running"], [{"run": self.run, "stage": "plan"}])
         self.assertIsNotNone(rt["last_invocation"])
 
-    def test_workflow_graph_shows_layers_parallelism_repairs_and_invalidation(self):
-        self.done("plan"); self.claim("be"); self.claim("fe"); self.finish("be"); self.finish("fe")
+    def test_workflow_graph_shows_layers_repairs_and_invalidation(self):
+        self.done("plan", "be", "fe")
         g = self.call(f"/api/tasks/{self.run}/graph")[1]
         nodes = {n["id"]: n for n in g["nodes"]}
         self.assertEqual([nodes[k]["layer"] for k in ("plan", "be", "fe", "final")], [0, 1, 1, 2])
-        self.assertEqual(nodes["be"]["parallel_with"], ["fe"]); self.assertEqual(nodes["plan"]["parallel_with"], [])
         self.assertIn({"from": "be", "to": "final"}, g["edges"]); self.assertEqual(nodes["final"]["status"], "ready")
         self.assertIsNotNone(nodes["be"]["duration"])
         self.f.reopen(self.run, "be", "rework")
@@ -234,9 +232,9 @@ def dir_link(link, target, test):
 
 class AttributionTests(Base):
     def cross_write(self, spell):
-        """backend-developer edits the frontend worktree (held by a concurrent stage) through the path `spell(fe)` gives.
+        """backend-developer edits the frontend worktree through the path `spell(fe)` gives.
         The entry is routed like the hook does it: to <state>/audit/writes.jsonl of the state the guard names."""
-        self.done("plan"); self.claim("be"); self.claim("fe")
+        self.done("plan"); self.claim("be")
         fe = Path(self.f.status(self.run)["repos"]["frontend"]["worktree"])
         (fe / "app/main.py").write_text("y = 2\n")
         log = []
@@ -247,9 +245,8 @@ class AttributionTests(Base):
         self.assertEqual(state, self.state.resolve())          # canonical; Path equality folds case only on Windows
         self.assertEqual(log[0]["path"], str((fe / "app/main.py").resolve()))
         (state / "audit").mkdir(exist_ok=True); (state / "audit/writes.jsonl").write_text(json.dumps(log[0]) + "\n")
-        self.assertEqual(self.finish("fe")["status"], "completed")
         s = self.finish("be")
-        self.assertEqual(s["status"], "failed"); self.assertIn("host write log", s["output"])
+        self.assertEqual(s["status"], "failed"); self.assertIn("role backend-developer may not change this worktree", s["output"])
 
     def test_host_write_log_attributes_a_cross_repository_edit_between_concurrent_writers(self):
         self.cross_write(lambda fe: fe / "app/main.py")
@@ -288,7 +285,7 @@ class PathTests(unittest.TestCase):
 
 class AnalyticsTests(Base):
     def test_metrics_are_computed_from_recorded_times(self):
-        self.done("plan"); self.claim("be"); self.claim("fe"); self.finish("be", ok=False); self.finish("fe")
+        self.done("plan"); self.claim("be"); self.finish("be", ok=False); self.done("fe")
         self.f.retry(self.run, "be"); self.done("be")
         self.f.checkpoint(self.run); self.f.decide(self.run, "approve", "ok")
         T = lambda s: f"2026-01-01T00:{s // 60:02d}:{s % 60:02d}+00:00"
@@ -305,8 +302,7 @@ class AnalyticsTests(Base):
         self.assertEqual(a["first_attempt_success_rate"]["value"], round(2 / 3, 4))
         self.assertEqual(a["task_success_rate"]["value"], 1.0)
         self.assertEqual(a["feature_completion_minutes"]["median"], round(320 / 60, 2))
-        # busy 0-150 and 200-260 = 210 s; two running at once 90-120 = 30 s
-        self.assertEqual((a["parallel_overlap"]["parallel_seconds"], a["parallel_overlap"]["busy_seconds"]), (30.0, 210.0))
+        self.assertNotIn("parallel_overlap", a)
         self.assertEqual(a["approval_wait_minutes"]["median"], 1.0)              # last dependency 260 → decision 320
         self.assertFalse(a["reported_tokens"]["available"]); self.assertFalse(a["cost"]["available"])
         self.assertEqual(a["most_failing_stages"][0]["stage"], "be")
@@ -320,7 +316,7 @@ class LegacyRunTests(Base):
         for path in (f"/api/tasks/{self.run}", f"/api/tasks/{self.run}/graph", f"/api/tasks/{self.run}/quality", "/api/agents", "/api/overview", "/api/analytics"):
             self.assertEqual(self.call(path)[0], 200, path)
         t = self.call(f"/api/tasks/{self.run}")[1]
-        self.assertFalse(t["budget"]["governed"]); self.assertEqual(t["concurrency"], 1)
+        self.assertFalse(t["budget"]["governed"])
         self.assertEqual(self.call("/api/analytics")[1]["dimensions"]["runtimes"], ["none (run predates runtime selection)"])
 
 if __name__ == "__main__":

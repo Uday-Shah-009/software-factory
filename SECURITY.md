@@ -13,9 +13,13 @@ permissions, and drives AI agents inside your own Claude Code session. It is not
 **not a security sandbox**.
 
 - **Agents run as you.** Role subagents can use the tools Claude Code gives them: shell, file edits and so on.
-  Implementers are told to edit only their assigned worktree. The engine checks afterwards that read-only roles changed
-  nothing and that no commits or protected paths were touched, and fails the stage when they did. These are
-  after-the-fact checks, not prevention.
+  Implementers are told to edit only their assigned worktree. The guard refuses a role's Edit/Write outside the
+  worktree of its running stage. The engine fails an agent stage that changed a main checkout, another worktree of the
+  run (any worktree, for a read-only role), a copied env file or an operator-owned factory file, and checks that no
+  commits or protected paths were touched. Shell commands are not path-checked before they run, and files outside
+  those places are not watched: this narrows what an agent can do unnoticed, it is not complete isolation.
+- **Env files are readable by agents.** Files registered as `env_files` are copied into run worktrees, where agents
+  can read them. Register only local development values, never production credentials.
 - **The guard hook is a guardrail.** `.claude/hooks/factory_guard.py` is a Claude Code `PreToolUse` hook that matches
   commands against the sensitive-operation patterns in `policies/governance.yaml`: destructive git, remote writes,
   migrations, deployments, production access and factory-state tampering. It blocks known forms and logs every

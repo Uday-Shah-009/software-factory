@@ -78,6 +78,12 @@ Release hardening for 2.0.0-rc.1:
 - Approval operations are guarded against role agents.
 - The release is licensed under Apache-2.0.
 
+## Feature freeze (V2.2)
+
+No new features until real runs on large codebases settle. V2.2 removed what was unused (parallel stages, the opt-in
+approval gates) and added only what real runs needed: per-repository worktree setup, env files, and a stronger
+agent-isolation check. V3 adapters are not being started.
+
 ## Next
 
 - Run the dashboard browser test in CI, and exercise real agent runs on Linux and macOS (CI covers install and tests only).
@@ -161,7 +167,7 @@ Release hardening for 2.0.0-rc.1:
   - A monorepo uses `<check>-<slot>` commands.
   - Entries without `serves` serve their own name.
 - **AD-33:** Developer settings live in a gitignored `factory.local.yaml`.
-  - It can only add gates and test checks, and set budgets, workflow budgets and concurrency.
+  - It can only add test checks and set budgets and workflow budgets (V2.2 removed extra approval gates and concurrency).
   - Roles and sensitive-operation rules stay in the operator-owned policy files.
 - **AD-34:** Installation is a stdlib-only `setup.py`, not a pip package.
   - A compatibility check refuses a newer database or a newer recorded installation.

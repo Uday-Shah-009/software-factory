@@ -68,8 +68,7 @@ def task_summary(f, st):
             "repos": sorted(st["repos"]), "runtime": st["runtime"], "created": st["created"], "selected": st["selected"],
             "stages": len(st["stages"]), "completed": by("completed"), "running": by("running"), "failed": by("failed"),
             "approvals": [s["id"] for s in st["stages"] if s["type"] == "approval" and s["status"] == "ready"],
-            "reviews": reviews(st), "blockers": blockers(st),
-            "concurrency": f.concurrency(st["id"])["limit"]}
+            "reviews": reviews(st), "blockers": blockers(st)}
 
 def tasks(f):
     runs = f.runs()
@@ -122,7 +121,7 @@ def controls(f, st):
             "retry": [s["id"] for s in st["stages"] if s["status"] == "failed" and s["type"] != "approval" and s["attempt"] < 3 and st["status"] != "cancelled"]}
 
 def graph(f, run):
-    """Workflow graph of one run: DAG layers, stage states, repair/invalidation marks and observed parallelism."""
+    """Workflow graph of one run: DAG layers, stage states, repair/invalidation marks."""
     st = f.status(run)
     ivs = intervals(st)
     depth = {}
@@ -137,15 +136,14 @@ def graph(f, run):
     nodes = []
     for s in st["stages"]:
         mine = [iv for iv in ivs if iv[0] == s["id"]]
-        par = sorted({o[0] for iv in mine for o in ivs if o[0] != s["id"] and iv[2] < (o[3] or now()) and o[2] < (iv[3] or now())})
         last = mine[-1] if mine else None
         nodes.append({"id": s["id"], "type": s["type"], "agent": s.get("agent"), "repo": s.get("repo"), "status": s["status"], "attempt": s["attempt"],
                       "layer": d(s["id"]), "depends_on": s.get("dependsOn", []), "repaired": s["id"] in repaired, "invalidated": s["id"] in invalidated,
-                      "superseded": s["id"] in superseded, "violations": s["id"] in violations, "parallel_with": par,
+                      "superseded": s["id"] in superseded, "violations": s["id"] in violations,
                       "started": last[2] if last else None, "ended": last[3] if last else None,
                       "duration": _secs(last[2], last[3]) if last and last[3] else None})
     edges = [{"from": p, "to": s["id"]} for s in st["stages"] for p in s.get("dependsOn", [])]
-    return safe(f, {"title": st["title"], "status": st["status"], "nodes": nodes, "edges": edges, "concurrency": f.concurrency(run)}, [st])
+    return safe(f, {"title": st["title"], "status": st["status"], "nodes": nodes, "edges": edges}, [st])
 
 def stage(f, run, key):
     st = f.status(run); s = next((x for x in st["stages"] if x["id"] == key), None)
@@ -290,13 +288,14 @@ def settings(f):
     for name, r in registry(f).items():
         req = r.get("requires") or {}
         repos[name] = {"path": r.get("path"), "base": r.get("base"), "checks": r.get("checks"), "protected": r.get("protected", []),
-                       "requires": {"env": req.get("env") or [], "services": req.get("services") or []}, "forge": r.get("forge"), "remote": r.get("remote")}
+                       "requires": {"env": req.get("env") or [], "services": req.get("services") or []}, "forge": r.get("forge"), "remote": r.get("remote"),
+                       "setup": r.get("setup") or [], "env_files": r.get("env_files") or []}
     from .adapters import runtimes
     out = {"read_only": True,
            "why": "Policies, workflows and the registry are operator-owned files. The dashboard shows them; change them in the files (doctor validates them).",
            "repositories": repos, "workflows": f.workflows(),
            "roles": gov.get("roles", {}), "runtimes": runtimes(f)["runtimes"], "selection": rt.get("selection"), "tiers": rt.get("tiers"),
-           "requires": rt.get("requires"), "concurrency": gov.get("concurrency") or {"max_stages": 1},
+           "requires": rt.get("requires"),
            "governance": {k: {"authorizable": v.get("authorizable"), "scope": v.get("scope", "factory"), "patterns": len(v.get("patterns") or [])} for k, v in (gov.get("sensitive") or {}).items()},
            "budgets": gov.get("budgets", {}), "workflow_budgets": gov.get("workflows", {}),
            "protected_paths": {"blocked_paths": (load_yaml(f.root / "policies/default.yaml") or {}).get("blocked_paths", []), "per_repository": {k: v["protected"] for k, v in repos.items()}}}

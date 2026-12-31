@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 def main(event):
-    from factory.adapters.claude_code import guard
+    from factory.adapters.claude_code import guard, assigned_worktrees
     from factory.governance import load_governance
     from factory.core import Factory
     governance = load_governance(ROOT) or {}
@@ -30,7 +30,8 @@ def main(event):
         try: return con.execute("SELECT 1 FROM stages WHERE status='running' LIMIT 1").fetchone() is not None
         finally: con.close()
     try:
-        allow, reason = guard(event, governance, lambda c, cmd: factory().use_grant(c, cmd), log, running)
+        db = Path(os.environ.get("FACTORY_STATE") or ROOT / ".factory") / "factory.db"
+        allow, reason = guard(event, governance, lambda c, cmd: factory().use_grant(c, cmd), log, running, lambda agent: assigned_worktrees(db, agent))
     finally:
         if state[0] is not None: state[0].close()
     if allow: return 0

@@ -40,7 +40,6 @@ def main():
     v=sub.add_parser("preflight",help="what a new run of WORKFLOW needs; exit 1 if anything fails"); v.add_argument("workflow"); v.add_argument("--config")
     for name in ("status","next"):
         v=sub.add_parser(name); v.add_argument("run")
-    v=sub.add_parser("schedule",help="which ready stages can be claimed now (concurrency limit, resource locks) and why others wait"); v.add_argument("run")
     v=sub.add_parser("recover",help="after an interruption: fail command stages whose process is gone, list agent stages for the operator"); v.add_argument("run")
     pub=sub.add_parser("publish",help="local commit preparation, human-approved commit, authorized push and pull request, CI status").add_subparsers(dest="pub",required=True)
     for name in ("prepare","commit","push","pr"):
@@ -55,7 +54,7 @@ def main():
     v=sub.add_parser("usage",help="record usage the runtime itself reported (never estimates)"); v.add_argument("run"); v.add_argument("stage")
     v.add_argument("--tokens",type=float); v.add_argument("--cost-usd",type=float); v.add_argument("--source",required=True,help="where the runtime reported it")
     v=sub.add_parser("audit",help="sanitized machine-readable audit export of a run"); v.add_argument("run"); v.add_argument("--out",help="default: <state>/audit/<run>.json")
-    v=sub.add_parser("report"); v.add_argument("run"); v.add_argument("stage"); v.add_argument("result",choices=["pass","fail"]); v.add_argument("evidence"); v.add_argument("--attempt",type=int,help="the attempt returned by claim; required when stages run in parallel")
+    v=sub.add_parser("report"); v.add_argument("run"); v.add_argument("stage"); v.add_argument("result",choices=["pass","fail"]); v.add_argument("evidence"); v.add_argument("--attempt",type=int,help="the attempt returned by claim; a result for a superseded attempt is rejected")
     v=sub.add_parser("repair",help="internal: decide a bounded automatic repair from a JSON classification"); v.add_argument("run"); v.add_argument("stage"); v.add_argument("classification")
     for name in ("approve","reopen","abandon"):
         v=sub.add_parser(name); v.add_argument("run"); v.add_argument("stage"); v.add_argument("--note",required=True)
@@ -145,7 +144,6 @@ def main():
             out.write_text(json.dumps(record,indent=2,ensure_ascii=False,default=str),encoding="utf-8")
             result={"path":str(out),"events":len(record["events"]),"invocations":len(record["invocations"]),"violations":len(record["permission_violations"]),"redactions":record["redactions"]}
         elif a.action=="report": result=f.finish(a.run,a.stage,Path(a.evidence).read_text(encoding="utf-8"),a.result=="pass","agent",a.attempt)
-        elif a.action=="schedule": result=f.schedule(a.run)
         elif a.action=="recover": result=f.recover(a.run)
         elif a.action=="publish":
             from .publish import Publisher

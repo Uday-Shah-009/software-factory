@@ -326,7 +326,6 @@ export function Analytics() {
               <Metric label="Stage failure rate" m={a.stage_failure_rate} format={pct} />
               <Metric label="First-attempt success" m={a.first_attempt_success_rate} format={pct} />
               <Metric label="Auto-repair success" m={a.auto_repair_success_rate} format={pct} />
-              <Metric label="Parallel overlap" m={a.parallel_overlap} format={pct} />
               <Metric label="Approval wait (median)" m={a.approval_wait_minutes} field="median" format={(v) => v.toFixed(1) + ' min'} />
               <Metric label="Reported tokens" m={a.reported_tokens} field="total" format={num} />
               <Stat label="Cost" value={<span className="na">not available</span>} hint={a.cost.note} />
@@ -379,10 +378,8 @@ export function Settings() {
               <Card title="Runtimes and model mappings">
                 {s.runtimes.map((r) => <p key={r.name} className="small"><b>{r.name}</b>{r.default ? ' (default)' : ''}: {Object.entries(r.models || {}).map(([k, v]) => `${k} → ${v}`).join(' · ')}<br /><span className="muted">{r.capabilities.join(', ')}</span></p>)}
               </Card>
-              <Card title="Concurrency and governance">
-                <dl className="kv">
-                  <dt>Max parallel stages</dt><dd>{s.concurrency?.max_stages ?? 1}</dd>
-                </dl>
+              <Card title="Governance">
+                <p className="small muted">Stages run one at a time.</p>
                 <Pre>{JSON.stringify(s.governance, null, 2)}</Pre>
               </Card>
               <Card title="Budgets"><Pre>{JSON.stringify(s.budgets, null, 2)}</Pre></Card>

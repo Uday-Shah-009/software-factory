@@ -48,8 +48,8 @@ Open the `software-factory` folder in Claude Code and run `/factory setup`. Clau
 - architecture and a starting template: single repository, several repositories, monorepo, enterprise multi-repo, or custom (`templates/projects/`);
 - the local path of each repository. The factory suggests test commands and the base branch from the repository itself, and you confirm or correct them;
 - which role each repository serves (`backend`, `frontend` or both), its dev and test commands, its protected paths (migrations, generated code, shared modules) and, if its tests use a database, the local test database (provider, the env var name the tests read, `designation: local-test`, migration tool);
-- approval preference: an impact approval on every task, or only when routing finds a risk;
-- budgets and concurrency;
+- worktree setup per repository: the commands that make a fresh worktree runnable (usually the dependency install) and the git-ignored env files to copy into it;
+- budgets;
 - testing integrations: extra checks such as integration, Playwright, a security scanner or custom commands, and MCP tools such as TestSprite.
 
 The answers are validated and shown to you as a plan (`op onboard`) before anything is written. After you confirm,

@@ -27,22 +27,10 @@ def select(f, since=None, until=None, repo=None, task_type=None, runtime=None):
         out.append(st)
     return out
 
-def overlap(ivs, at_now):
-    """(seconds with >=2 stages running, seconds with >=1 running) by sweeping interval end points."""
-    points = sorted([(iv[2], 1) for iv in ivs] + [(iv[3] or at_now, -1) for iv in ivs])
-    par = busy = 0.0; depth = 0; prev = None
-    for at, step in points:
-        if prev is not None and depth:
-            dt = _secs(prev, at); busy += dt
-            if depth >= 2: par += dt
-        depth += step; prev = at
-    return par, busy
-
 def analytics(f, **filters):
-    from .core import now
-    at_now = now(); runs = select(f, **filters)
+    runs = select(f, **filters)
     finished = [st for st in runs if st["status"] in ("completed", "blocked", "cancelled")]
-    completion, outcomes, first, agent_dur, waits, par_total, busy_total = [], [], [], {}, [], 0.0, 0.0
+    completion, outcomes, first, agent_dur, waits = [], [], [], {}, []
     failures = {}
     for st in runs:
         ivs = intervals(st)
@@ -60,7 +48,6 @@ def analytics(f, **filters):
             s = types.get(k)
             if s and s["type"] == "agent" and end:
                 agent_dur.setdefault(s["agent"], []).append(_secs(start, end))
-        p, b = overlap(ivs, at_now); par_total += p; busy_total += b
         for e in st["events"]:
             if e["event"] in ("human-approved", "human-rejected") and e["stage"] in types:
                 deps = types[e["stage"]].get("dependsOn", [])
@@ -81,8 +68,6 @@ def analytics(f, **filters):
            "first_attempt_success_rate": rate(sum(first), len(first), "stages whose first reported attempt passed"),
            "auto_repair_success_rate": rate(sum(r["outcome"] == "completed" for r in settled), len(settled), f"settled automatic repairs ({len(repairs) - len(settled)} still pending)"),
            "agent_duration_seconds": {role: metric(v, "seconds") for role, v in sorted(agent_dur.items())},
-           "parallel_overlap": ({"available": True, "unit": "ratio", "value": round(par_total / busy_total, 4), "parallel_seconds": round(par_total, 1), "busy_seconds": round(busy_total, 1),
-                                 "note": "share of busy time with two or more stages running"} if busy_total else {"available": False, "n": 0, "note": "no timed stage executions"}),
            "approval_wait_minutes": metric(waits, "minutes", "checkpoint ready (dependencies completed) → operator decision"),
            "reported_tokens": ({"available": True, "unit": "tokens", "total": sum(t["amount"] for t in tokens), "reports": len(tokens), "invocations": invocations,
                                 "note": f"only tokens the runtime reported; {len(tokens)} of {invocations} agent invocations reported usage"} if tokens else

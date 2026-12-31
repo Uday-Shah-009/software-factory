@@ -3,7 +3,7 @@ Deterministic. Never reads secret files, never prints env values, never contacts
 import importlib.util, json, os, re, shutil, socket, sqlite3, subprocess, sys
 from pathlib import Path
 import yaml
-from .core import DB_CHECKS, ROLES_DIR, load_yaml, validate_workflow, git, executable, prune, bind, slots
+from .core import DB_CHECKS, ROLES_DIR, load_yaml, validate_workflow, git, executable, prune, bind, slots, worktree_problems
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 NAME = re.compile(r"[a-z][a-z0-9-]*")
@@ -108,11 +108,6 @@ def governance(root):
                 out.append(item("governance", "guard hook", "warn", "the guard is installed in " + " and ".join(claude_code.hook_locations(root)) + ", so it runs twice per tool call", "Remove the factory_guard entry from one of them (python setup.py keeps the first)"))
             elif claude_code.hook_installed(root):
                 out.append(item("governance", "guard hook", "ok", f"{claude_code.hook_installed(root)} PreToolUse -> " + claude_code.HOOK_SCRIPT))
-            n = ((g or {}).get("concurrency") or {}).get("max_stages", 1)
-            caps = rt["runtimes"][rt["default"]].get("capabilities") or []
-            out.append(item("governance", "concurrency", "ok" if n == 1 or "parallel-stages" in caps else "warn",
-                            f"up to {n} stage(s) per run" + ("" if n == 1 or "parallel-stages" in caps else f", but {rt['default']} does not advertise parallel-stages: new runs are serial"),
-                            "" if n == 1 or "parallel-stages" in caps else "Declare parallel-stages only if the runtime really runs agents concurrently"))
     except (ValueError, yaml.YAMLError) as e:
         out.append(item("governance", "runtimes", "fail", str(e), "Fix policies/runtimes.yaml (operator-owned)"))
     return out
@@ -230,7 +225,7 @@ def check_argv(name, check, argv, source):
         # Relative file args resolve inside the worktree, which never contains ignored files such as node_modules.
         if "/" in arg and not arg.startswith("-") and not Path(arg).is_absolute() and source and (Path(source) / arg).exists():
             if subprocess.run(["git", "-C", str(source), "check-ignore", "-q", arg], capture_output=True).returncode == 0:
-                out.append(item(area, "check " + check, "warn", f"'{arg}' is git-ignored, so new worktrees will not have it", "Install dependencies inside the run worktree before the check (e.g. npm ci there)"))
+                out.append(item(area, "check " + check, "warn", f"'{arg}' is git-ignored, so new worktrees will not have it", "Add setup: to the registry entry (e.g. [[\"node\", \"<npm-cli.js>\", \"ci\"]]) so the engine installs it in each new worktree"))
     return out
 
 def requirements(name, req, strict=False):
@@ -283,6 +278,13 @@ def repository(name, r, config, checks=None, strict_requires=False):
         out += check_argv(name, c, all_checks.get(c), path)
     if checks is None and not all_checks:
         out.append(item(area, "checks", "warn", "no checks registered", "Add checks.test (argv list) so command stages can run"))
+    problems = worktree_problems(name, r, path)
+    out += [item(area, "worktree setup", "fail", p, "Fix setup:/env_files: in the registry entry") for p in problems]
+    if r.get("setup") and not problems:
+        for i, argv in enumerate(r["setup"], 1): out += check_argv(name, f"setup {i}", argv, None)
+        out = [x for x in out if "git-ignored, so new worktrees" not in x["detail"]]   # setup: installs them in each new worktree
+    if r.get("env_files") and not problems:
+        out.append(item(area, "env files", "ok", f"{len(r['env_files'])} copied into each new worktree (agents there can read them)"))
     return out + requirements(name, r.get("requires"), strict_requires)
 
 def registry(config):

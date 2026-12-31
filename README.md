@@ -61,7 +61,7 @@ All commands: [docs/COMMANDS.md](docs/COMMANDS.md).
 - [Architecture](docs/ARCHITECTURE.md): engine, workflows, routing, governance, adapters, extension points
 - [Testing integrations](docs/TESTING.md): unit, integration, Playwright, TestSprite, security and custom checks
 - [Troubleshooting](docs/TROUBLESHOOTING.md): common problems and recovery, including restoring a database backup
-- [Reference](docs/REFERENCE.md): detailed engine behaviour (routing, context, memory, governance, parallel execution, publishing, dashboard security)
+- [Reference](docs/REFERENCE.md): detailed engine behaviour (routing, context, memory, governance, worktree setup, agent isolation, publishing, dashboard security)
 - [Adapters](ADAPTERS.md): the contract a runtime adapter implements
 - [Security](SECURITY.md): threat model, guard hook, dashboard API, reporting a vulnerability
 - [Release notes](RELEASE_NOTES.md), [Roadmap](ROADMAP.md) and [Contributing](CONTRIBUTING.md)

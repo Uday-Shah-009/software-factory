@@ -8,8 +8,7 @@ runtimes:
   claude-code:
     # subagents: separate agent per stage; tool-restrictions: per-role tool lists; pre-tool-hooks: commands are checked
     # before they run; token-telemetry: the host reports tokens per subagent (task notification usage).
-    # parallel-stages: the host can run several subagents at once (background agents) and report each separately.
-    capabilities: [subagents, tool-restrictions, pre-tool-hooks, token-telemetry, parallel-stages]
+    capabilities: [subagents, tool-restrictions, pre-tool-hooks, token-telemetry]
     models: {fast: haiku, standard: sonnet, deep: opus}   # aliases of the host's Agent tool
     default_tier: standard
 

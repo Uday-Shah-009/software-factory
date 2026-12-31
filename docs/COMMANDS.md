@@ -24,7 +24,7 @@ them by number, title, status and pending action, and asks you to choose (`/fact
 | `/factory dashboard` | Open the dashboard: reuse this installation's running server, or start one on the first free port from 8000. `dashboard --stop` stops it. |
 | `/factory doctor` | Diagnostics; every warning or failure has a fix. Changes nothing. |
 | `/factory update` | Show code, installed and database versions; explains `python setup.py --update`. Never fetches code. |
-| `/factory budget` / `audit` / `schedule` | Budgets used, sanitized audit export, what can start and why the rest waits. |
+| `/factory budget` / `audit` | Budgets used, sanitized audit export. |
 | `/factory memory [list\|show\|approve\|reject]` | Review proposed project memory. |
 | `/factory commit\|push\|pr <repo>` / `pr-status [repo]` | Optional publishing helpers. A push or PR needs a one-time grant from your own terminal (see below). Nothing is ever merged. |
 
@@ -48,7 +48,7 @@ Use the virtual environment's Python: `.venv\Scripts\python.exe` on Windows, `.v
 | `F op requests [--status queued]` | Requests queued from the dashboard. |
 | `F op` `authorize <category> --note "..." [--minutes 30]` | **Operator only, in your own terminal.** Allow one sensitive operation (`migration`, `remote-write` with `--operation push\|pr-create --repo <name>`). The guard hook prevents Claude from running it. |
 | `F graph <repo> [--files a,b]` | Dependency graph of a repository at its base revision. |
-| `F budget <run>` / `F audit <run>` / `F schedule <run>` / `F recover <run>` | Run inspection and crash recovery. |
+| `F budget <run>` / `F audit <run>` / `F recover <run>` | Run inspection and crash recovery. |
 
 The lower-level, id-based commands (`next`, `claim`, `report`, `check`, `repair`, `retry`, `abandon`) are the
 controller's internal interface and are described in [REFERENCE.md](REFERENCE.md#commands).

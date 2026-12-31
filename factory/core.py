@@ -263,6 +263,27 @@ def executable(argv0):
         raise OSError("Configure a native executable (e.g. node with npm-cli.js or vitest.mjs) instead of .cmd/.bat")
     return found
 
+SETUP_TIMEOUT = 1800   # a cold dependency install can take a while; a hung one still ends
+
+def worktree_problems(name, r, source):
+    """Registry setup: (list of argv lists) and env_files: (relative paths of git-ignored files in the main checkout)."""
+    problems = []
+    setup = r.get("setup")
+    if setup is not None and (not isinstance(setup, list) or not setup or not all(isinstance(a, list) and a and all(isinstance(x, str) and x for x in a) for a in setup)):
+        problems.append(f"{name}: setup must be a list of argv lists, e.g. [[\"node\", \"<npm-cli.js>\", \"ci\"]]")
+    env = r.get("env_files")
+    if env is not None and (not isinstance(env, list) or not all(isinstance(x, str) and x for x in env)):
+        return problems + [f"{name}: env_files must be a list of relative paths"]
+    for rel in env or []:
+        p = Path(rel)
+        if p.is_absolute() or ".." in p.parts:
+            problems.append(f"{name}: env file {rel} must be a relative path inside the repository"); continue
+        if not (Path(source) / rel).is_file():
+            problems.append(f"{name}: env file {rel} does not exist in the main checkout"); continue
+        if subprocess.run(["git", "-C", str(source), "check-ignore", "-q", rel], capture_output=True).returncode != 0:
+            problems.append(f"{name}: env file {rel} is not git-ignored (only ignored files are copied; tracked ones are already in the worktree)")
+    return problems
+
 class Factory:
     def __init__(self, root=ROOT, state_dir=None):
         self.root = Path(root).resolve()
@@ -327,8 +348,10 @@ class Factory:
                     argv = checks.get(s["check"])
                     if not isinstance(argv,list) or not argv or not all(isinstance(x,str) and x for x in argv):
                         raise ValueError("Missing command: "+name+"/"+s["check"])
+            problems=worktree_problems(name,r,path)
+            if problems: raise ValueError("; ".join(problems))
             checked[name] = {"source":str(path),"base":base,"base_ref":r.get("base","HEAD"),"checks":checks,"requires":r.get("requires") or {},"protected":list(r.get("protected") or []),
-                             **{k:r[k] for k in ("remote","forge","database") if r.get(k)}}
+                             **{k:r[k] for k in ("remote","forge","database","setup","env_files") if r.get(k)}}
         if len({r["source"] for r in checked.values()}) != len(checked):
             raise ValueError("Each registered repository needs its own path (a monorepo is one entry with serves: [backend, frontend])")
         governance = self._govern(workflow, stages, checked, routing, runtime)
@@ -342,6 +365,7 @@ class Factory:
                 git(r["source"],"worktree","add","-b",branch,str(work),r["base"])
                 created.append((r["source"],str(work),branch))
                 r.update(worktree=str(work),branch=branch)
+                self._prepare(run,name,r)
             snapshot = {"stages":stages,"failure_policy":failure_policy(definition),"repos":checked,"blocked_paths":load_yaml(self.root/"policies/default.yaml").get("blocked_paths",[]),"routing":routing,**governance}
             with self.db:
                 self.db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",(run,workflow,spec_text,json.dumps(snapshot),now()))
@@ -352,12 +376,34 @@ class Factory:
         except Exception:
             for source, work, branch in reversed(created):
                 try:
-                    git(source,"worktree","remove",work)
+                    git(source,"worktree","remove","--force",work)   # only the factory's own new worktree: setup output and copied env files
                     git(source,"branch","-d",branch)
                 except Exception:
                     pass
             raise
         return run
+    def _prepare(self,run,name,r):
+        """Make a new worktree runnable: copy the registered env files from the main checkout, then run the registered
+        setup commands in it (argv, no shell). Output goes to the run's evidence; env file contents are never logged."""
+        import shutil, time
+        for rel in r.get("env_files") or []:
+            target=Path(r["worktree"])/rel
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(Path(r["source"])/rel,target)
+        if not r.get("setup"): return
+        log=self.state/"evidence"/run/f"setup-{name}.log"
+        log.parent.mkdir(parents=True,exist_ok=True)
+        with log.open("w",encoding="utf-8") as f:
+            for argv in r["setup"]:
+                started=time.monotonic()
+                try:
+                    p=subprocess.run([executable(argv[0]),*argv[1:]],cwd=r["worktree"],capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=SETUP_TIMEOUT)
+                    code,out=p.returncode,p.stdout+"\n"+p.stderr
+                except (OSError,subprocess.TimeoutExpired) as e:
+                    code,out=None,str(e)
+                f.write(f"$ {' '.join(argv)}\nexit={code} ({time.monotonic()-started:.0f}s)\n{out}\n")
+                if code!=0:
+                    raise ValueError(f"Worktree setup failed for {name}: {' '.join(argv)} exit={code}; nothing was created\n{out[-2000:]}\nFull output: {log}")
     def status(self,run):
         row = self.db.execute("SELECT * FROM runs WHERE id=?",(run,)).fetchone()
         if not row:
@@ -445,8 +491,30 @@ class Factory:
                     raise ValueError("Unexpected untracked path: "+str(target))
             result[name]=digest.hexdigest()
         return result
+    # Operator-owned files an agent stage must never change (policy, registry, roles, the guard itself). Not
+    # .claude/settings.local.json: Claude Code writes the operator's own permission answers there during a stage.
+    OWNED = ("workflows","policies",".claude/agents",".claude/hooks",".claude/skills",".claude/settings.json",
+             "repositories.local.yaml","factory.local.yaml","CLAUDE.md")
+    def _outside(self,run,s):
+        """Digest of everything an agent stage may not change: the main checkouts, the run's other worktrees (all of
+        them for a read-only role), the copied env files and the operator-owned factory files. Compared at report time,
+        so a write that slipped past the guard (a shell redirect, a script) still fails the stage."""
+        c=self._config(run); perm=((c.get("governance") or {}).get("roles") or {}).get(s.get("agent")) or {}
+        own=s.get("repo") if s.get("repo") and (perm.get("writes") or "own-repo")!="none" else None
+        def digest(path):
+            h=hashlib.sha256()
+            for f in sorted(path.rglob("*")) if path.is_dir() else [path] if path.is_file() else []:
+                if f.is_file() and "__pycache__" not in f.parts: h.update(f.relative_to(path if path.is_dir() else path.parent).as_posix().encode()+b"\0"+f.read_bytes())
+            return h.hexdigest() if path.exists() else "absent"
+        work=self.fingerprints(run); out={}
+        for name,r in c["repos"].items():
+            out["main checkout of "+name]=hashlib.sha256(git(r["source"],"rev-parse","HEAD").encode()+git(r["source"],"status","--porcelain","-z","--untracked-files=all",binary=True)).hexdigest()
+            if name!=own: out["worktree of "+name]=work[name]
+            for rel in r.get("env_files") or []: out[f"env file {name}:{rel}"]=digest(Path(r["worktree"])/rel)
+        for rel in self.OWNED: out[rel]=digest(self.root/rel)
+        return out
     def claim(self,run,key,kind,runtime=None):
-        """Atomically start one stage: readiness, attempt and concurrency limits, the budget reservation and the
+        """Atomically start one stage: readiness, attempt limit, one-stage-at-a-time, the budget reservation and the
         resource locks are all decided inside one write transaction, so concurrent claims cannot double-start or overspend."""
         c=self._config(run); gov=c.get("governance"); refused=None
         with self.db:
@@ -460,10 +528,9 @@ class Factory:
                 raise ValueError("Run is paused; resume it before starting another stage")
             if self._setting("cancelled:"+run) is not None:
                 raise ValueError("Run is cancelled; no stage can start")
-            conc=self.concurrency(run)
             running=[x["id"] for x in self.status(run)["stages"] if x["status"]=="running"]
-            if len(running)>=conc["limit"]:
-                raise ValueError(f"Concurrency limit reached ({len(running)} running, limit {conc['limit']}: {conc['reason']}); wait for {', '.join(running)}")
+            if running:   # one stage at a time (V2.2): the isolation check compares the whole run around each agent stage
+                raise ValueError(f"Stage {', '.join(running)} is still running; stages run one at a time, so report it first")
             need=self._resources(run,c,s)
             busy=self._conflict(run,need,self._held())
             if busy: raise ValueError("Resource busy: "+busy)
@@ -472,6 +539,7 @@ class Factory:
                 if refused: self._event(run,key,"budget-refused",json.dumps({"refused":refused}))
             if not refused:
                 invocation=self._invocation(run,s,runtime) if gov else None
+                if kind=="agent": self._setting(f"outside:{run}:{key}",json.dumps(self._outside(run,s)))
                 self.db.execute("UPDATE stages SET status='running', attempt=attempt+1 WHERE run_id=? AND id=?",(run,key))
                 self._event(run,key,"started",json.dumps({"attempt":s["attempt"]+1,"kind":kind,"pid":os.getpid(),"host":socket.gethostname()}))
                 snaps=(invocation or {}).get("state") or {}
@@ -503,13 +571,17 @@ class Factory:
                 raise StaleResult(f"Stage {key} is not running (status {s['status']}); the result for attempt {attempt} was rejected")
             if s["status"]!="running" or s["type"]!=kind:
                 raise ValueError("Stage is not running with expected type")
-            if attempt is None and s["attempt"]>1 and self.concurrency(run)["limit"]>1:
-                # a first attempt cannot be confused with an earlier one; later ones could be a superseded agent's late result
-                raise ValueError("The claimed attempt is required for a re-run stage when stages may run in parallel (report --attempt N)")
             if attempt is not None and int(attempt)!=s["attempt"]:
                 raise StaleResult(f"Stale result: attempt {attempt} was superseded (current attempt {s['attempt']})")
             if not output.strip():
                 raise ValueError("Evidence required")
+            before=self._setting(f"outside:{run}:{key}") if kind=="agent" else None
+            if before:
+                self._setting(f"outside:{run}:{key}",delete=True)
+                after=self._outside(run,s); before=json.loads(before)
+                moved=sorted(k for k in before if after.get(k)!=before[k])
+                if success and moved:
+                    success=False; output+="\nChanged outside the stage's assigned worktree during the stage: "+", ".join(moved)+" (an agent may write only its own run worktree; if you changed these yourself, retry the stage)"
             changed=self._moved(run,key)
             if success and changed:
                 success=False; output+="\nRevision changed during the stage: "+", ".join(changed)+" (it read a revision that is no longer there)"
@@ -777,16 +849,7 @@ class Factory:
         lines.append("Approved scope: "+", ".join(" ".join(x) for x in auth["scope"]))
         return ok,"\n".join(lines+([f"Blocker: {blocker}"] if blocker else []))
 
-    # ---- Parallel execution (V2 Phase 5): concurrency limit, resource locks, scheduling, recovery ----
-    def concurrency(self,run):
-        """Effective stage concurrency of a run: the governance limit, but serial unless the run's runtime advertises
-        parallel-stages. Runs created before Phase 5 stay serial."""
-        c=self._config(run); g=c.get("governance") or {}; rt=c.get("runtime") or {}
-        if not g.get("concurrency"): return {"limit":1,"reason":"serial: run created before parallel execution"}
-        n=int(g["concurrency"].get("max_stages",1))
-        if n>1 and "parallel-stages" not in ((rt.get("definition") or {}).get("capabilities") or []):
-            return {"limit":1,"reason":f"serial: runtime {rt.get('name') or '(none)'} does not advertise parallel-stages"}
-        return {"limit":n,"reason":f"governance concurrency.max_stages {n}"}
+    # ---- Resource locks (shared services across runs) and recovery after an interruption ----
     def _resources(self,run,c,s):
         """Resources a stage needs while it runs: {resource: read|write|exclusive}. Repository locks are per run (each
         run has its own worktrees); service and named locks are global (shared test environments)."""
@@ -828,29 +891,6 @@ class Factory:
         if not rows: return []
         current=self.fingerprints(run)
         return sorted(r["resource"].split(":",2)[2] for r in rows if current.get(r["resource"].split(":",2)[2])!=r["snapshot"])
-    def schedule(self,run):
-        """Deterministic scheduling decision (position order): which ready stages can be claimed now without exceeding
-        the concurrency limit or conflicting on a resource, and why the others wait. Claims re-check all of it atomically."""
-        st=self.status(run); c=self._config(run); conc=self.concurrency(run)
-        running=[s["id"] for s in st["stages"] if s["status"]=="running"]
-        held=self._held(); slots=conc["limit"]-len(running)
-        claimable,waiting=[],[]
-        for s in st["stages"]:
-            if s["status"]!="ready" or s["type"]=="approval": continue
-            why=None
-            if st["paused"]: why="run is paused"
-            elif s["attempt"]>=self._limit(run,"stage_attempts",3): why="attempt limit reached"
-            elif slots<=0: why=f"concurrency limit {conc['limit']} reached"
-            else:
-                need=self._resources(run,c,s)
-                busy=self._conflict(run,need,held)
-                if busy: why=busy
-                else:
-                    claimable.append(s["id"]); slots-=1
-                    held+= [{"resource":r,"mode":m,"run_id":run,"stage":s["id"]+" (scheduled first)"} for r,m in need.items()]
-            if why: waiting.append({"stage":s["id"],"reason":why})
-        return {"limit":conc["limit"],"reason":conc["reason"],"running":running,"claimable":claimable,"waiting":waiting,
-                "checkpoints":[s["id"] for s in st["stages"] if s["status"]=="ready" and s["type"]=="approval"]}
     def recover(self,run):
         """After an interruption: command stages whose owning process is gone are failed (never completed) and their
         locks released; running agent stages are listed for the operator, who confirms with abandon. Orphan locks are removed."""
@@ -884,7 +924,7 @@ class Factory:
         from . import governance as gv
         g,rt=gv.load_governance(self.root),gv.load_runtimes(self.root)
         out={}
-        if g: out["governance"]={"budgets":gv.budgets_for(g,workflow),"roles":g.get("roles") or {},"concurrency":g.get("concurrency") or {"max_stages":1}}
+        if g: out["governance"]={"budgets":gv.budgets_for(g,workflow),"roles":g.get("roles") or {}}
         if rt:
             name=runtime or rt["default"]
             roles=sorted({s["agent"] for s in stages if s["type"]=="agent"})
@@ -1427,8 +1467,7 @@ class Factory:
             return {"route":None,"workflow":override or self.choose_workflow(want),"repos":want,"targets":sorted(set(repos)),"risks":{},"advisory":{},
                     "reasons":["no policies/routing.yaml: workflow chosen by repository set"],"override":bool(override)}
         stages={p.stem:validate_workflow(load_yaml(p)) for p in sorted((self.root/"workflows").glob("*.yaml"))}
-        extra=(load_local(self.root).get("approvals") or {}).get("gates") or []
-        return {**decide(policy,intent,want,spec_text,risks,stages,override,self.inspect(repos,spec_text,config_file),extra),"targets":sorted(set(repos))}
+        return {**decide(policy,intent,want,spec_text,risks,stages,override,self.inspect(repos,spec_text,config_file)),"targets":sorted(set(repos))}
     def inspect(self,repos,spec_text,config_file=None):
         """Deterministic evidence for routing: which Affected-components paths exist at each repo's base, and their direct importers."""
         from . import graph

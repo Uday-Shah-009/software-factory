@@ -104,9 +104,10 @@ def factory_managed(event, governance, running=lambda: False):
     text = " ".join(str(x) for x in (args.get("command"), args.get("file_path"), event.get("cwd")) if x)
     return bool(WORKTREE.search(text)) or running()
 
-def guard(event, governance, use_grant, log, running=lambda: False):
+def guard(event, governance, use_grant, log, running=lambda: False, writable=lambda agent: None):
     """PreToolUse decision for one tool call. Returns (allow, reason). `use_grant(category, command)` consumes an
-    operator authorization; `log(entry)` appends to the audit log; `running()` says whether a factory stage is running.
+    operator authorization; `log(entry)` appends to the audit log; `running()` says whether a factory stage is running;
+    `writable(role)` lists the worktrees a factory role may edit now (None: not checked).
     Never raises on unknown input: unknown means allow."""
     tool, args = event.get("tool_name", ""), event.get("tool_input") or {}
     if tool in SHELL_TOOLS:
@@ -138,11 +139,40 @@ def guard(event, governance, use_grant, log, running=lambda: False):
             log({"at": datetime.now(timezone.utc).isoformat(), "tool": tool, "command": target[:500], "categories": ["factory-control"], "decision": "blocked",
                  "agent": event.get("agent_type") or event.get("agent_id")})
             return False, "Factory guard: only the engine writes factory state and approved memory; use the factory CLI."
+        agent = event.get("agent_type") or ""
+        roots = writable(agent) if agent in (governance.get("roles") or {}) else None
+        if roots is not None and not any(inside(real, r) for r in roots):
+            log({"at": datetime.now(timezone.utc).isoformat(), "tool": tool, "command": target[:500], "categories": ["outside-worktree"], "decision": "blocked", "agent": agent})
+            return False, (f"Factory guard: {agent} may edit only its assigned run worktree ({', '.join(roots)})" if roots
+                           else f"Factory guard: no running factory stage is assigned to {agent}, so it may not edit files")
         m = WORKTREE_PATH.search(real) or WORKTREE_PATH.search(target)
         if m:   # write attribution for concurrent stages: which role edited which run worktree (canonical paths)
             log({"kind": "write", "at": datetime.now(timezone.utc).isoformat(), "tool": tool, "path": m.string[:500],
                  "agent": event.get("agent_type") or event.get("agent_id"), "state": m.group("state")})
     return True, ""
+
+def inside(path, root):
+    """path is root or below it (canonical, case-insensitive on Windows)."""
+    a, b = os.path.normcase(canonical(path)), os.path.normcase(canonical(root))
+    try: return os.path.commonpath([a, b]) == b
+    except ValueError: return False   # different drives, or a relative path that could not be resolved
+
+def assigned_worktrees(db, agent):
+    """Worktrees a factory role may edit: those of its running stages that own a repository and may write it.
+    Reads the factory database read-only; a role with no such stage may edit nothing."""
+    import sqlite3
+    if not Path(db).is_file(): return []
+    con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True, timeout=5)
+    try:
+        rows = con.execute("SELECT s.id, r.config FROM stages s JOIN runs r ON r.id = s.run_id WHERE s.status = 'running'").fetchall()
+    finally: con.close()
+    out = []
+    for stage, raw in rows:
+        c = json.loads(raw); spec = next((x for x in c["stages"] if x["id"] == stage), {})
+        perm = ((c.get("governance") or {}).get("roles") or {}).get(agent) or {}
+        if spec.get("agent") == agent and spec.get("repo") and (perm.get("writes") or "own-repo") != "none":
+            out.append(c["repos"][spec["repo"]]["worktree"])
+    return out
 
 def canonical(path, cwd=None):
     """Absolute path with symlinks, `..` and Windows short names resolved, so equivalent spellings compare equal.

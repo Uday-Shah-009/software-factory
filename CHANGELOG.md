@@ -5,6 +5,11 @@ is in `VERSION`.
 
 ## Unreleased
 
+V2.2 (feature freeze; not released; VERSION unchanged):
+- Worktree setup. A registry entry can list `setup:` commands (argv lists, no shell) that the engine runs in each new worktree, and `env_files:` (git-ignored files such as `.env`) copied from the main checkout. Setup output goes to the run's evidence; a failing command creates nothing. `doctor` and onboarding know both keys.
+- Agent isolation. An agent stage fails when a main checkout, another worktree of the run, a copied env file or an operator-owned factory file changed while it ran. The guard refuses a factory role's Edit/Write outside the worktree of its own running stage.
+- Removed: parallel stage execution (`concurrency.max_stages`, the `parallel-stages` capability, `F schedule`, the parallel-overlap metric, the dashboard's parallel marks and setting) and the opt-in approval gates (`impact-approval`, `security-approval`, `factory.local.yaml approvals.gates`). Configuration that still sets them is refused with a message. `report --attempt` is optional again.
+
 V2.1 workflow improvements (not released; VERSION unchanged):
 - Repository resolution by role everywhere. `preflight` (and so `F preflight <workflow>`) binds workflow roles to repositories through `serves`, the same way run creation does. A monorepo named `app` that serves backend and frontend is no longer reported as missing. A genuinely missing role is reported as `role <name> served: fail`, with the registered repositories and the roles they serve, and a fix.
 - Two normal human review points. Routes require `reviews: [plan, final]`: one plan review before any implementation and one final review after every other stage. Risks no longer add routine approvals. Security adds `security-review`, and its findings go to the final review. Shared-module and uncertainty are shown at the plan review. `impact-approval` and `security-approval` remain opt-in extra gates (`factory.local.yaml approvals.gates`). `schema-approval` is gone from the policy; existing runs keep it.

@@ -7,7 +7,5 @@ project:
   dev:
     backend: ["python", "-m", "uvicorn", "app.main:app", "--reload"]
     frontend: ["npm", "run", "dev"]
-approvals:
-  gates: [impact-approval]
 testing:
   gates: [e2e]

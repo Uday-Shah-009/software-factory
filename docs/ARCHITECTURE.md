@@ -62,16 +62,15 @@ A repository without `serves` serves its own name, so registries made before 2.0
 
 `policies/routing.yaml` maps the intent (new feature, bug fix, refactor, performance, modification) to a route. The
 route picks the workflow for the slot set. Risk evidence (affected paths, their direct importers, classifier flags)
-adds gate stages; gates never remove stages. `factory.local.yaml` can add more:
+adds gate stages; gates never remove stages. `factory.local.yaml` can add test checks and set budgets:
 
 ```yaml
-approvals: {gates: [impact-approval]}   # an extra approval beyond the two normal reviews (opt-in)
 testing:   {gates: [e2e, security], mcp: [testsprite]}
-governance: {budgets: {cost_usd: {limit: 10}}, concurrency: {max_stages: 1}}
+governance: {budgets: {cost_usd: {limit: 10}}}
 ```
 
 `testing.gates` splices one command stage per repository that defines the check, after all of that repository's test
-stages. Downstream stages wait for it. A local file can change only budgets, workflow budgets and concurrency. Roles
+stages. Downstream stages wait for it. A local file can change only budgets and workflow budgets; `approvals:` and `governance.concurrency` were removed in V2.2 and are refused. Roles
 and sensitive-operation rules stay in `policies/governance.yaml`. See [TESTING.md](TESTING.md).
 
 ### Budget precedence

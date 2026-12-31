@@ -60,7 +60,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(d["gates"], ["security-review"])  # a quality gate; its findings go to the final review
         deps = self.deps(d)
         self.assertEqual((deps["plan"], deps["security-review"], deps["final-approval"]), (["impact"], ["review"], ["security-review"]))
-        self.assertEqual((d["approvals"], d["reviews"], d["extra_approvals"]), (2, {"plan": "contract-approval", "final": "final-approval"}, []))
+        self.assertEqual((d["approvals"], d["reviews"]), (2, {"plan": "contract-approval", "final": "final-approval"}))
 
     def test_exactly_two_normal_reviews_on_every_route(self):
         risky = spec("- `app/auth/deps.py`\n- `app/notifications/x.py`\n- `migrations/001.sql`")
@@ -69,12 +69,7 @@ class RoutingTests(unittest.TestCase):
                 with self.subTest(intent=intent, repos=repos):
                     text = risky if "backend" in repos else spec("- `app/auth/x.ts`")
                     d = self.route(intent, repos, text)
-                    self.assertEqual((d["approvals"], sorted(d["reviews"]), d["extra_approvals"]), (2, ["final", "plan"], []))
-
-    def test_operator_extra_gates_add_approvals_beyond_the_two_reviews(self):
-        d = decide(self.policy, "new-feature", ["backend"], spec("- `app/auth/x.py`"), (), self.wfs, None, VERIFIED, ["impact-approval", "security-approval"])
-        self.assertEqual((d["approvals"], d["extra_approvals"], sorted(d["reviews"])), (4, ["impact-approval", "security-approval"], ["final", "plan"]))
-        self.assertEqual(self.deps(d)["security-approval"], ["security-review"])
+                    self.assertEqual((d["approvals"], sorted(d["reviews"])), (2, ["final", "plan"]))
 
     def test_routing_refuses_a_workflow_without_the_review_structure(self):
         impl = {"id": "impl", "type": "agent", "agent": "dev", "repo": "backend"}
@@ -247,7 +242,7 @@ class RoutedRunTests(unittest.TestCase):
         run = self.start("new-feature", risks="security")
         self.done(run, "validate")
         self.assertEqual(self.done(run, "impact", evidence="x\n**Risk flags:** security")["status"], "completed")
-        # Regression: shared-module needs only impact-approval, which a security run already has.
+        # Regression: shared-module adds no gate, so a security run already covers it.
         run = self.start("new-feature", risks="security")
         self.done(run, "validate")
         self.assertEqual(self.done(run, "impact", evidence="x\nRisk flags: security, shared-module")["status"], "completed")

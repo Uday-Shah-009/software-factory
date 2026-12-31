@@ -88,7 +88,7 @@ def detect_risks(policy, spec_text, inspect=None):
                                                       else "Affected components lists no paths")
     return escalating, advisory
 
-def decide(policy, intent, repos, spec_text, proposed=(), workflows=None, override=None, inspect=None, extra_gates=()):
+def decide(policy, intent, repos, spec_text, proposed=(), workflows=None, override=None, inspect=None):
     """Pure routing decision. workflows: {name: validated stages}; inspect: {"repos", "verified", "importers"} from the
     dependency graph (None skips path verification). Raises ValueError with the reason when refused."""
     repos = sorted(set(repos))
@@ -112,10 +112,7 @@ def decide(policy, intent, repos, spec_text, proposed=(), workflows=None, overri
     chosen = override or target
     if chosen not in (workflows or {}):
         raise ValueError(f"Workflow '{chosen}' does not exist (available: {', '.join(sorted(workflows or {}))})")
-    unknown = set(extra_gates) - set(gates)
-    if unknown: raise ValueError("factory.local.yaml approvals.gates names unknown gates: " + ", ".join(sorted(unknown)) + " (routing.yaml gates: " + ", ".join(gates) + ")")
-    wanted = {g for r in risks for g in risks_def[r].get("gates", [])} | set(extra_gates)
-    if extra_gates: reasons.append("factory.local.yaml always adds " + ", ".join(extra_gates))
+    wanted = {g for r in risks for g in risks_def[r].get("gates", [])}
     stages = overlay(prune(workflows[chosen], repos), gates, wanted, chosen)
     need = routes[route].get("require", {})
     approvals = sum(s["type"] == "approval" for s in stages)
@@ -130,7 +127,7 @@ def decide(policy, intent, repos, spec_text, proposed=(), workflows=None, overri
     labels = sorted({risks_def[r].get("label", r) for r in risks})
     return {"route": route, "labels": labels, "workflow": chosen, "repos": repos, "risks": risks, "advisory": advisory, "reasons": reasons,
             "gates": [s["id"] for s in stages if s.get("gate")], "approvals": approvals,
-            "reviews": {review_of(s): s["id"] for s in stages if review_of(s)}, "extra_approvals": [s["id"] for s in stages if s["type"] == "approval" and not review_of(s)], "override": bool(override and override != target),
+            "reviews": {review_of(s): s["id"] for s in stages if review_of(s)}, "override": bool(override and override != target),
             "risk_names": sorted(risks_def), "risk_gates": {k: list(v.get("gates", [])) for k, v in sorted(risks_def.items())}, "stages": stages}
 
 def review_problems(stages):

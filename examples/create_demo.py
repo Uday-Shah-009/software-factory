@@ -21,7 +21,6 @@ def main():
                                             "test-frontend": ["node", "--test", "web/test/app.test.mjs"],
                                             "syntax": ["node", "--check", "web/app.mjs"]},
                                  "protected": ["backend/migrations/*"]}],
-               "approvals": {"gates": ["impact-approval"]},
                "testing": {"gates": ["syntax"]}}
     ANSWERS.parent.mkdir(parents=True, exist_ok=True)
     ANSWERS.write_text(json.dumps(answers, indent=2) + "\n", encoding="utf-8")
