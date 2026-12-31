@@ -55,6 +55,7 @@ def load_yaml(path):
 ROUTINE_FAILURES = {"implementation-bug", "test-defect"}
 HUMAN_FAILURES = {"requirements", "architecture", "api-contract", "protected-module", "database-schema", "security-policy"}
 MAX_REPAIR_ROUNDS = 2
+DB_CHECKS = {"db-prereq", "db-migrate"}  # engine-owned command stages (factory/database.py), not registry commands
 DEFAULT_APPROVAL_NOTE = "Approved by operator via /factory approve"
 DEFAULT_FAILURE_POLICY = {"autoRepair": True, "maxRepairRounds": MAX_REPAIR_ROUNDS}
 
@@ -90,6 +91,8 @@ def validate_workflow(data):
             raise ValueError("Command stage needs repo and check")
         if not isinstance(s.get("dependsOn", []), list):
             raise ValueError("dependsOn must be a list")
+        if s.get("review") is not None and (s["type"] != "approval" or s["review"] not in ("plan", "final")):
+            raise ValueError("review is plan or final, on an approval stage")
         if not isinstance(s.get("resources", []), list) or not all(re.fullmatch(r"[a-z][a-z0-9-]*", str(r)) for r in s.get("resources", [])):
             raise ValueError("resources must be a list of names (exclusive locks held while the stage runs)")
     by_id = {s["id"]: s for s in stages}
@@ -119,6 +122,12 @@ def validate_workflow(data):
             if s["type"]=="approval" or any(by_id[k]["type"]=="agent" and by_id[k].get("repo") for k in seen):
                 raise ValueError("Baseline stage "+s["id"]+" must be an agent or command stage before any implementation stage")
     return stages
+
+REVIEWS = {"contract-approval": "plan", "approve-plan": "plan", "final-approval": "final", "approve-result": "final"}
+
+def review_of(s):
+    """plan | final for the two normal human review points (explicit `review:` or the historical stage ids), else None."""
+    return (s.get("review") or REVIEWS.get(s["id"])) if s.get("type") == "approval" else None
 
 def slots(registry, targets=None):
     """Workflow repo slot -> registered repositories serving it. A repository serves its own name unless it lists
@@ -310,12 +319,16 @@ class Factory:
                 raise ValueError("Repository path must be git root: " + name)
             checks = r.get("checks", {})
             for s in stages:
-                if s.get("repo")==name and s["type"]=="command":
+                if s.get("repo")==name and s["type"]=="command" and s["check"] in DB_CHECKS:
+                    from .database import validate
+                    problems=validate(r.get("database")) if r.get("database") else ["no database block in the registry"]
+                    if problems: raise ValueError(f"Stage {s['id']} needs a registered local test database for {name}: "+"; ".join(problems))
+                elif s.get("repo")==name and s["type"]=="command":
                     argv = checks.get(s["check"])
                     if not isinstance(argv,list) or not argv or not all(isinstance(x,str) and x for x in argv):
                         raise ValueError("Missing command: "+name+"/"+s["check"])
             checked[name] = {"source":str(path),"base":base,"base_ref":r.get("base","HEAD"),"checks":checks,"requires":r.get("requires") or {},"protected":list(r.get("protected") or []),
-                             **{k:r[k] for k in ("remote","forge") if r.get(k)}}
+                             **{k:r[k] for k in ("remote","forge","database") if r.get(k)}}
         if len({r["source"] for r in checked.values()}) != len(checked):
             raise ValueError("Each registered repository needs its own path (a monorepo is one entry with serves: [backend, frontend])")
         governance = self._govern(workflow, stages, checked, routing, runtime)
@@ -374,13 +387,31 @@ class Factory:
         row=self.db.execute("SELECT config FROM runs WHERE id=?",(run,)).fetchone()
         c=json.loads(row["config"])
         violations=[]
+        allowed=self._migration_paths(run,c)
         for key,r in c["repos"].items():
             paths=set(git(r["worktree"],"diff","--no-renames","--name-only","-z",r["base"],"--",binary=True).decode(errors="replace").split("\0"))
             paths.update(git(r["worktree"],"ls-files","--others","--exclude-standard","-z",binary=True).decode(errors="replace").split("\0"))
             for path in paths-{""}:
+                if key in allowed and any(fnmatch.fnmatchcase(path,p) for p in allowed[key]): continue
                 if any(fnmatch.fnmatchcase(path,p) for p in [*c["blocked_paths"],*r.get("protected",[])]):
                     violations.append(key+":"+path)
         return sorted(violations)
+    def _plan_text(self,run):
+        return "\n".join(s["output"] or "" for s in self.status(run)["stages"] if s.get("agent")=="planner")
+    def _migration_auth(self,run,c=None):
+        """The plan-bound migration authorization, valid only while the plan review that granted it stands unchanged."""
+        raw=self._setting("dbauth:"+run)
+        if not raw: return None
+        auth=json.loads(raw); st=self.status(run)
+        review=next((s for s in st["stages"] if s["id"]==auth["review"]),None)
+        if not review or review["status"]!="completed" or hashlib.sha256(self._plan_text(run).encode()).hexdigest()!=auth["plan"]: return None
+        return auth
+    def _migration_paths(self,run,c):
+        """Migration file patterns the approved plan opened for writing (repo -> patterns); nothing else is unblocked."""
+        repos={s["repo"] for s in c["stages"] if s["type"]=="command" and s.get("check")=="db-migrate"}
+        if not repos or not self._migration_auth(run,c): return {}
+        from .database import tool
+        return {r:tool(c["repos"][r]["database"])["paths"] for r in repos if c["repos"].get(r,{}).get("database")}
     @staticmethod
     def _test_guard(worktree):
         # Deterministic floor for repairs: test assertions may not drop and skip/only markers may not grow.
@@ -500,6 +531,10 @@ class Factory:
                 problem=self._impact_problem(output,routing)
                 if problem:
                     success=False; output+="\n"+problem
+            if success and kind=="agent" and s.get("agent")=="planner" and any(x.get("check")=="db-migrate" for x in self._config(run)["stages"]):
+                from .database import plan_problems
+                problems=plan_problems(output)
+                if problems: success=False; output+="\nPlan incomplete for an approved migration: "+"; ".join(problems)
             if self._config(run).get("governance"):
                 success,output=self._governed_finish(run,s,kind,success,output)
             fingerprints={}
@@ -509,7 +544,7 @@ class Factory:
                     success=False; fingerprints={}; output+="\n"+problem
                 else:
                     output+="\nBaseline revision: "+", ".join(f"{k[5:]}@{v} (clean)" for k,v in fingerprints.items())
-            if success and not s.get("baseline") and (kind=="command" or s.get("agent") in {"qa","reviewer"}):
+            if success and not s.get("baseline") and s.get("check")!="db-prereq" and (kind=="command" or s.get("agent") in {"qa","reviewer"}):  # prerequisites describe the environment, not the code
                 fingerprints=self.fingerprints(run)
                 if kind=="command":
                     fingerprints={s["repo"]:fingerprints[s["repo"]]}
@@ -573,6 +608,18 @@ class Factory:
                                 raise ValueError("Baseline evidence from "+prior["id"]+" is bound to another revision")
                         elif current.get(name)!=digest:
                             raise ValueError("Stale evidence from "+prior["id"]+"; reopen an upstream implementation stage and rerun checks")
+            if review_of(s)=="final":
+                open_=[x["id"] for x in st["stages"] if x["id"]!=key and x["status"]!="completed"]
+                if open_: raise ValueError("Final approval needs every mandatory gate passed; not completed: "+", ".join(open_))
+            c=self._config(run)
+            if review_of(s)=="plan" and any(x.get("check")=="db-migrate" for x in c["stages"]):
+                from .database import scope_of
+                pre=self._setting("dbtarget:"+run)
+                if not pre: raise ValueError("Plan approval needs the database prerequisites verified first (stage db-prerequisites)")
+                scope,_=scope_of(self._plan_text(run))
+                self._setting("dbauth:"+run,json.dumps({"review":key,"plan":hashlib.sha256(self._plan_text(run).encode()).hexdigest(),
+                    "target":json.loads(pre)["fingerprint"],"scope":scope,"at":now()}))
+                self._event(run,key,"migration-authorized",json.dumps({"target":json.loads(pre)["where"],"scope":[" ".join(x) for x in scope]})[:300])
             self.db.execute("UPDATE stages SET status='completed',output=? WHERE run_id=? AND id=?",(note,run,key))
             self._event(run,key,"human-approved",note[:300])
         return self._stage(run,key)
@@ -651,7 +698,10 @@ class Factory:
             blocked=json.loads(self.db.execute("SELECT config FROM runs WHERE id=?",(run,)).fetchone()["config"])["blocked_paths"]
             protected=[p for p in c["affected_files"] if any(fnmatch.fnmatchcase(p.split(":",1)[-1].replace("\\","/"),b) for b in blocked)]
             reason=None
-            if c["human_decision"] or c["category"] in HUMAN_FAILURES:
+            blocker=re.search(r"^Blocker: (.+)$",failed["output"] or "",re.M)
+            if blocker:
+                reason="Exceptional blocker, operator decision required: "+blocker.group(1)[:200]
+            elif c["human_decision"] or c["category"] in HUMAN_FAILURES:
                 reason="Human decision required: "+c["category"]
             elif not policy["autoRepair"]:
                 reason="Automatic repair disabled by workflow failurePolicy"
@@ -692,17 +742,40 @@ class Factory:
                 raise ValueError(f"Not ready to run {key}; no attempt used:\n"+failure_message(ready))
         s=self.claim(run,key,"command")
         repo=self.status(run)["repos"][s["repo"]]
+        if s["check"] in DB_CHECKS:
+            ok,output=self._database_stage(run,s,repo)
+            return self.finish(run,key,output,ok,"command",s["attempt"])
         argv=repo["checks"][s["check"]]
         try:
             b=(self._config(run).get("governance") or {}).get("budgets",{}).get("stage_minutes")
             timeout=int(b["limit"]*60) if b and b["enforcement"]=="hard" else 600
-            result=subprocess.run([executable(argv[0]),*argv[1:]],cwd=repo["worktree"],capture_output=True,text=True,errors="replace",timeout=timeout)
+            result=subprocess.run([executable(argv[0]),*argv[1:]],cwd=repo["worktree"],capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout)
             output=f"exit={result.returncode}\n"+result.stdout+"\n"+result.stderr
             ok=result.returncode==0
         except (OSError,subprocess.TimeoutExpired) as e:
             output=str(e)
             ok=False
         return self.finish(run,key,(output[:100]+"\n[... truncated ...]\n"+output[-23900:]) if len(output)>24000 else output,ok,"command",s["attempt"])
+
+    def _database_stage(self,run,s,repo):
+        """db-prereq: verify the local test database early. db-migrate: apply exactly the approved migration."""
+        from . import database as d
+        cfg=repo["database"]
+        if s["check"]=="db-prereq":
+            ok,lines,t=d.prerequisites(cfg,repo["worktree"])
+            with self.db:
+                if ok: self._setting("dbtarget:"+run,json.dumps({"fingerprint":t["fingerprint"],"where":t["where"],"at":now()}))
+                else: self._setting("dbtarget:"+run,delete=True)
+            return ok,"\n".join(lines+([] if ok else ["Blocker: prerequisites: the local test database is not ready (fix the items above, then retry this stage)"]))
+        auth=self._migration_auth(run)
+        if not auth:
+            return False,"Blocker: no migration authorization: the plan review that approves this migration is missing, or the plan changed after approval"
+        applied=json.loads(self._setting("dbapplied:"+run) or "{}")
+        ok,lines,blocker,now_applied=d.migrate(cfg,repo["worktree"],repo["base"],auth,applied)
+        if now_applied:   # applied to the database, even when a check after the upgrade failed: immutable from now on
+            with self.db: self._setting("dbapplied:"+run,json.dumps({**applied,**now_applied}))
+        lines.append("Approved scope: "+", ".join(" ".join(x) for x in auth["scope"]))
+        return ok,"\n".join(lines+([f"Blocker: {blocker}"] if blocker else []))
 
     # ---- Parallel execution (V2 Phase 5): concurrency limit, resource locks, scheduling, recovery ----
     def concurrency(self,run):
@@ -1272,7 +1345,9 @@ class Factory:
             self._setting("checkpoint:"+run,json.dumps({"stage":stage,"token":token,"at":now()}))
             self._event(run,stage,"checkpoint-presented",token)
         done=[{"stage":s["id"],"attempt":s["attempt"]} for s in st["stages"] if s["status"]=="completed"]
-        return {"title":st["title"],"stage":stage,"token":token,"completed":done,"repairs":len(st["repairs"])}
+        from .views import review
+        report=review(self,run,stage)
+        return {"title":st["title"],"stage":stage,"review":report["review"],"token":token,"completed":done,"repairs":len(st["repairs"]),"report":report["markdown"]}
     @staticmethod
     def reopenable(st):
         """Completed agent stages with attempts left, in workflow order (what reopen accepts)."""

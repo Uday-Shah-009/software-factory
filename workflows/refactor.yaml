@@ -16,6 +16,7 @@ stages:
   dependsOn: [impact]
 - id: contract-approval
   type: approval
+  review: plan
   dependsOn: [plan]
 - id: baseline-backend-tests
   type: command
@@ -59,4 +60,5 @@ stages:
   dependsOn: [integration]
 - id: final-approval
   type: approval
+  review: final
   dependsOn: [review]

@@ -22,9 +22,18 @@ def busy(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 def alive(pid):
-    if os.name == "nt":
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout
-        return f'"{pid}"' in out
+    if os.name == "nt":   # ask the kernel directly: parsing tasklist output read a failed query as "not running"
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = ctypes.c_void_p
+        h = k.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.get_last_error() != 87   # ERROR_INVALID_PARAMETER: no such process; access denied etc.: it exists
+        try:
+            code = ctypes.c_ulong()
+            if not k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code)): return True   # unknown: never assume it is gone
+            return code.value == 259   # STILL_ACTIVE
+        finally: k.CloseHandle(ctypes.c_void_p(h))
     try:   # a terminated child of this process stays a zombie (and "alive") until reaped
         if os.waitpid(pid, os.WNOHANG)[0] == pid: return False
     except ChildProcessError: pass   # not our child: its parent reaps it
@@ -81,6 +90,9 @@ def stop(state, timeout=10.0):
     if not alive(pid):
         record.unlink()
         return {"stopped": False, "stale": True, "pid": pid, "port": port, "detail": f"recorded dashboard process {pid} is not running; removed the stale record"}
+    deadline = time.monotonic() + timeout
+    while info is None and busy(port) and time.monotonic() < deadline:   # a loaded server can miss one probe: ask again, never assume
+        time.sleep(0.2); info = probe(port)
     if not info or info.get("state") != state_id(state) or (server is not None and info.get("pid") != server):
         if info or not busy(port):   # the port is free or serves something else: the pid was reused, the record is stale
             record.unlink()

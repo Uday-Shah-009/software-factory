@@ -149,6 +149,13 @@ function TaskDetail({ taskRef, tab }) {
                 <span className="pending">{t.pending_action}</span>
               </div>
             </header>
+            <ReviewTrack t={t} />
+            {t.blockers?.length > 0 && (
+              <div className="card blockers" role="alert">
+                <b>Needs the operator: exceptional blocker</b>
+                <ul className="plain small">{t.blockers.map((b, i) => <li key={i}><b>{words(b.stage)}</b>: {b.reason}</li>)}</ul>
+              </div>
+            )}
             <Controls t={t} onDone={refresh} />
             {t.approvals.length > 0 && <CheckpointPanel t={t} onDone={refresh} />}
             <nav className="tabs" role="tablist">
@@ -201,6 +208,38 @@ function Controls({ t, onDone }) {
   );
 }
 
+const REVIEW = { plan: 'Review 1 of 2 · Plan', final: 'Review 2 of 2 · Final approval' };
+
+// The two normal human review points, and the autonomous stretch between them.
+function ReviewTrack({ t }) {
+  const plan = t.reviews?.find((r) => r.kind === 'plan');
+  const final = t.reviews?.find((r) => r.kind === 'final');
+  if (!plan && !final) return null;
+  const extra = t.stages.filter((s) => s.type === 'approval' && !s.review).length;
+  const between = plan ? t.stages.slice(t.stages.findIndex((s) => s.id === plan.stage) + 1).filter((s) => !s.review) : [];
+  const doneBetween = between.filter((s) => s.status === 'completed').length;
+  // the engine refuses the final approval until every other stage has passed: say how far that is
+  const open = final ? t.stages.filter((s) => s.id !== final.stage && s.status !== 'completed').length : 0;
+  const state = (r) => !r ? 'not in this workflow' : r.status === 'ready' ? 'waiting for you' : r.status === 'completed' ? 'approved'
+    : r === final ? `not eligible yet: ${open} gate${open === 1 ? '' : 's'} not passed` : r.status;
+  const step = (label, r) => (
+    <div className={'reviewStep ' + (r?.status || 'pending')}>
+      <span className="reviewDot" aria-hidden="true">{r?.status === 'completed' ? '✓' : r?.status === 'ready' ? '●' : '○'}</span>
+      <span><b>{label}</b><small>{state(r)}</small></span>
+    </div>
+  );
+  return (
+    <div className="reviewTrack" aria-label="Human review points">
+      {step(REVIEW.plan, plan)}
+      <div className="reviewAuto">
+        <b>Autonomous</b>
+        <small>implementation, migration, tests, reviews, repairs · {doneBetween}/{between.length} stages{extra ? ` · ${extra} extra approval gate(s) configured` : ''}</small>
+      </div>
+      {step(REVIEW.final, final)}
+    </div>
+  );
+}
+
 function CheckpointPanel({ t, onDone }) {
   const [shown, setShown] = useState(null);
   const [note, setNote] = useState('');
@@ -209,7 +248,7 @@ function CheckpointPanel({ t, onDone }) {
     setShown(null); setNote('');
   };
   return (
-    <Card title={'Checkpoint: ' + words(t.approvals[0])} className="checkpoint">
+    <Card title={(REVIEW[t.stages.find((s) => s.id === t.approvals[0])?.review] || 'Checkpoint') + ': ' + words(t.approvals[0])} className="checkpoint">
       {!shown ? (
         <>
           <p>This task is waiting for a human decision. Present the checkpoint to see exactly what it covers; the decision is bound to that presentation.</p>
@@ -219,6 +258,12 @@ function CheckpointPanel({ t, onDone }) {
         <>
           <p>Presented {when(shown.presented_at)}. Completed stages covered: <b>{(shown.completed || []).map((c) => words(c.stage) + (c.attempt > 1 ? ' (attempt ' + c.attempt + ')' : '')).join(', ') || 'none'}</b>. Automatic repairs: <b>{shown.repairs}</b>.</p>
           <p className="note">Review the evidence in the Outputs, Quality and GitHub tabs before deciding. If anything changes after this presentation, the engine rejects the decision as stale.</p>
+          {t.review_report?.markdown && (
+            <details className="reviewReport" open>
+              <summary>{t.review_report.review === 'final' ? 'Final report' : t.review_report.review === 'plan' ? 'Impact report and consolidated plan' : 'Evidence'}</summary>
+              <Md>{t.review_report.markdown}</Md>
+            </details>
+          )}
           <label className="field">
             <span>Note (required; for a rejection, the rework feedback)</span>
             <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -243,7 +288,7 @@ function StageList({ t }) {
             <span className="node" aria-hidden="true">{s.status === 'completed' ? '✓' : s.status === 'failed' ? '!' : i + 1}</span>
             <span className="stageName">
               <b>{words(s.id)}</b>
-              <small>{s.agent || s.check || 'Human approval'}{s.repo ? ' · ' + s.repo : ''}{s.attempt > 1 ? ' · attempt ' + s.attempt : ''}</small>
+              <small>{s.review ? REVIEW[s.review] : s.check === 'db-prereq' ? 'Database prerequisites (engine)' : s.check === 'db-migrate' ? 'Local test migration (engine, plan-bound)' : s.agent || s.check || 'Extra approval gate'}{s.repo ? ' · ' + s.repo : ''}{s.attempt > 1 ? ' · attempt ' + s.attempt : ''}</small>
             </span>
             <span className="muted small">{s.usage?.stage_seconds != null ? dur(s.usage.stage_seconds) : ''}</span>
             <Badge s={s.status} />
@@ -276,14 +321,14 @@ function Outputs({ t }) {
 export function Quality({ taskRef }) {
   const q = useQuery({ queryKey: ['quality', taskRef], queryFn: () => get(`/tasks/${taskRef}/quality`), refetchInterval: 6000 });
   const [open, setOpen] = useState(null);
-  const groups = [['tests', 'Backend and frontend tests'], ['integration', 'Integration'], ['browser', 'Browser checks'], ['reviews', 'Reviews']];
+  const groups = [['database', 'Database'], ['tests', 'Backend and frontend tests'], ['integration', 'Integration'], ['browser', 'Browser checks'], ['reviews', 'Reviews']];
   return (
     <Loading q={q}>
       {(d) => (
         <div className="grid2">
           {groups.map(([k, l]) => (
             <Card key={k} title={l}>
-              {!d.groups[k].length ? <Empty>No stage of this workflow runs one.</Empty> : d.groups[k].map((c, i) => (
+              {!d.groups[k]?.length ? <Empty>No stage of this workflow runs one.</Empty> : d.groups[k].map((c, i) => (
                 <div key={i} className="check">
                   <button className="checkHead" onClick={() => setOpen(open === k + i ? null : k + i)} aria-expanded={open === k + i}>
                     <span>{c.label}{c.attempt > 1 ? ` (attempt ${c.attempt})` : ''}{c.rerun_pending ? ' · rerun pending' : ''}</span>

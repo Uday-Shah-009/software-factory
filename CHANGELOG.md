@@ -5,6 +5,24 @@ is in `VERSION`.
 
 ## Unreleased
 
+V2.1 workflow improvements (not released; VERSION unchanged):
+- Repository resolution by role everywhere. `preflight` (and so `F preflight <workflow>`) binds workflow roles to repositories through `serves`, the same way run creation does. A monorepo named `app` that serves backend and frontend is no longer reported as missing. A genuinely missing role is reported as `role <name> served: fail`, with the registered repositories and the roles they serve, and a fix.
+- Two normal human review points. Routes require `reviews: [plan, final]`: one plan review before any implementation and one final review after every other stage. Risks no longer add routine approvals. Security adds `security-review`, and its findings go to the final review. Shared-module and uncertainty are shown at the plan review. `impact-approval` and `security-approval` remain opt-in extra gates (`factory.local.yaml approvals.gates`). `schema-approval` is gone from the policy; existing runs keep it.
+- Database prerequisites and plan-bound local migrations. A registry `database` block (provider, url env name, `designation: local-test`, tool). Schema runs get `db-prerequisites` (right after validation) and `db-migrate` (after the implementation, before its tests). Both are engine-owned stages in `factory/database.py`. The plan approval binds the plan hash, its `### Migration scope` and the verified database fingerprint. Only that repository's migration files open for writing. Out-of-scope, destructive-but-unlisted, unparseable or history-rewriting migrations block; routine migration defects go through bounded repair. No credentials appear in evidence.
+- Review reports. `F op checkpoint` returns `review` (plan or final) and a `report`. The final review is refused unless every other stage completed.
+- `Blocker:` lines mark exceptional blockers; `F repair` refuses routine categories for them.
+- Dashboard: the review track (Review 1 of 2 · Plan → autonomous → Review 2 of 2 · Final), an exceptional-blocker banner, the review report in the checkpoint panel, a Database quality group, and engine-stage labels.
+- Planner and backend-developer roles and the `/factory` skill describe the consolidated plan, the migration scope and the autonomous stretch.
+
+V2.1 stabilization:
+- Schema verification. `db-migrate` reads the schema from the database before and after the upgrade (SQLite natively; Prisma `db pull --print`, the SQLAlchemy inspector for Alembic, Django introspection, or a configured `introspect` command) and compares it with the approved scope. An approved change missing from the database is a routine failure. A table or column changed without an approved operation blocks. `db-prerequisites` runs the introspection once, so an unverifiable setup stops early. A migration that ran stays recorded as applied even when a later check fails.
+- Prisma and Drizzle defaults run `node node_modules/<package>/<entry>` instead of `npx`. `npx` is a `.cmd` launcher on Windows, which checks refuse, so the old defaults could not run there.
+- SQLite URLs with an absolute POSIX path (`sqlite:////tmp/x.db`) keep their leading `/`.
+- Migration and check output is decoded as UTF-8, so Node tool output is no longer garbled on Windows.
+- `factory dashboard --stop`: process liveness on Windows is read from the kernel (`OpenProcess`/`GetExitCodeProcess`) instead of parsing `tasklist` output. A failed or slow `tasklist` read a running dashboard as gone, so the record was dropped as stale and nothing was stopped. A live dashboard that misses one identity probe under load is asked again, within the stop timeout, instead of being reported as unverified. Never-answering programs are still never killed.
+- PostgreSQL end-to-end check `tests/e2e_postgres/run.py`: Node.js, Express and Prisma 6 on a throwaway local cluster. It covers early connectivity, impact before planning, one plan review, a Prisma-generated migration applied by the engine, schema introspection, backend integration tests, the refusal of unreachable, staging-named and changed targets and of out-of-scope migrations, and one final review. It reports unverified (exit 2) when PostgreSQL is not installed.
+- Dashboard: the final review step says how many gates remain before it is eligible. New browser test `dashboard/e2e/reviews.e2e.mjs` with its fixture builder `reviews_fixture.py`. It covers the two-review track, plan approval, migration status, the exceptional blocker and final approval eligibility.
+
 ## 2.0.0-rc.2 — 2026-12-28, second release candidate of V2
 
 Cross-platform fixes found by CI (no new features):

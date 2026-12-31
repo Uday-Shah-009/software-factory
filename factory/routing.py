@@ -3,9 +3,9 @@ The AI classifier proposes an intent and risk flags; operator-owned rules decide
 workflow; every risk adds gate stages (overlays) to that workflow, overrides included. Gates are only ever added."""
 import fnmatch, re
 from pathlib import Path
-from .core import load_yaml, prune
+from .core import load_yaml, prune, review_of
 
-GATE_KEYS = {"type", "agent", "after", "noteRequired"}
+GATE_KEYS = {"type", "agent", "after", "noteRequired", "repo", "check"}
 
 def load_policy(root):
     path = Path(root) / "policies" / "routing.yaml"
@@ -19,14 +19,16 @@ def validate_policy(p):
         if not isinstance(r, dict) or not (isinstance(r.get("workflow"), str) or (isinstance(r.get("workflow"), dict) and r["workflow"])):
             raise ValueError(f"route {name}: workflow must be a name or a mapping of repo sets to names")
         req = r.get("require", {})
-        if not isinstance(req, dict) or set(req) - {"approvals", "stages"}:
-            raise ValueError(f"route {name}: require allows approvals and stages")
+        if not isinstance(req, dict) or set(req) - {"approvals", "stages", "reviews"}:
+            raise ValueError(f"route {name}: require allows reviews, approvals and stages")
+        if "reviews" in req and sorted(req["reviews"]) != ["final", "plan"]:
+            raise ValueError(f"route {name}: require.reviews is [plan, final] (one plan review before implementation, one final review after every gate)")
     for intent, route in intents.items():
         if route not in routes: raise ValueError(f"intent {intent} maps to unknown route {route}")
     for gid, g in gates.items():
-        if not isinstance(g, dict) or set(g) - GATE_KEYS or g.get("type") not in {"approval", "agent"} or not g.get("after") \
-                or (g["type"] == "agent" and not g.get("agent")):
-            raise ValueError(f"gate {gid}: needs type approval|agent (agent needs agent), after: [anchor stage ids]")
+        if not isinstance(g, dict) or set(g) - GATE_KEYS or g.get("type") not in {"approval", "agent", "command"} or not g.get("after") \
+                or (g["type"] == "agent" and not g.get("agent")) or (g["type"] == "command" and not (g.get("repo") and g.get("check"))):
+            raise ValueError(f"gate {gid}: needs type approval|agent|command (agent needs agent; command needs repo and check), after: [anchor stage ids]")
     if "uncertain" not in risks:
         raise ValueError("risks must define 'uncertain': the gates added when affected paths cannot be verified")
     for rid, r in risks.items():
@@ -49,6 +51,7 @@ def overlay(stages, gates, wanted, workflow):
         for s in stages:
             if anchor in s.get("dependsOn", []): s["dependsOn"] = [gid if d == anchor else d for d in s["dependsOn"]]
         stage = {"id": gid, "type": g["type"], "dependsOn": [anchor], **({"agent": g["agent"]} if g["type"] == "agent" else {}),
+                 **({"repo": g["repo"], "check": g["check"]} if g["type"] == "command" else {}),
                  **({"noteRequired": True} if g.get("noteRequired") else {}), "gate": True}
         stages.insert(ids.index(anchor) + 1, stage)
     return stages
@@ -117,11 +120,33 @@ def decide(policy, intent, repos, spec_text, proposed=(), workflows=None, overri
     need = routes[route].get("require", {})
     approvals = sum(s["type"] == "approval" for s in stages)
     missing = [s for s in need.get("stages", []) if s not in {x["id"] for x in stages}]
-    if approvals < need.get("approvals", 0) or missing:
-        detail = f"route {route} requires {need.get('approvals', 0)} approvals" + (f" and stages {', '.join(need['stages'])}" if need.get("stages") else "") + f"; '{chosen}' has {approvals} approvals" + (f", missing {', '.join(missing)}" if missing else "")
+    problems = review_problems(stages) if "reviews" in need else []
+    if approvals < need.get("approvals", 0) or missing or problems:
+        detail = (f"route {route} requires " + ("a plan review and a final review" if "reviews" in need else f"{need.get('approvals', 0)} approvals")
+                  + (f" and stages {', '.join(need['stages'])}" if need.get("stages") else "") + f"; '{chosen}' has {approvals} approvals"
+                  + (f", missing {', '.join(missing)}" if missing else "") + (f" ({'; '.join(problems)})" if problems else ""))
         raise ValueError(("Override refused: " if override and override != target else "Routing policy error: ") + detail)
     if override and override != target: reasons.append(f"operator override: {target} -> {override}")
     labels = sorted({risks_def[r].get("label", r) for r in risks})
     return {"route": route, "labels": labels, "workflow": chosen, "repos": repos, "risks": risks, "advisory": advisory, "reasons": reasons,
-            "gates": [s["id"] for s in stages if s.get("gate")], "approvals": approvals, "override": bool(override and override != target),
+            "gates": [s["id"] for s in stages if s.get("gate")], "approvals": approvals,
+            "reviews": {review_of(s): s["id"] for s in stages if review_of(s)}, "extra_approvals": [s["id"] for s in stages if s["type"] == "approval" and not review_of(s)], "override": bool(override and override != target),
             "risk_names": sorted(risks_def), "risk_gates": {k: list(v.get("gates", [])) for k, v in sorted(risks_def.items())}, "stages": stages}
+
+def review_problems(stages):
+    """The two normal review points: exactly one plan review that every implementation stage waits for, and exactly
+    one final review that waits for every other stage. Extra approvals (operator-configured gates) are allowed."""
+    by_id = {s["id"]: s for s in stages}
+    def ancestors(k):
+        seen, todo = set(), list(by_id[k].get("dependsOn", []))
+        while todo:
+            x = todo.pop()
+            if x not in seen: seen.add(x); todo += by_id[x].get("dependsOn", [])
+        return seen
+    plan = [s["id"] for s in stages if review_of(s) == "plan"]; final = [s["id"] for s in stages if review_of(s) == "final"]
+    out = [f"{len(plan)} plan reviews"] if len(plan) != 1 else []
+    out += [f"{len(final)} final reviews"] if len(final) != 1 else []
+    if out: return out
+    late = [s["id"] for s in stages if s["type"] == "agent" and s.get("repo") and plan[0] not in ancestors(s["id"])]
+    early = [s["id"] for s in stages if s["id"] != final[0] and s["id"] not in ancestors(final[0])]
+    return ([f"implementation before the plan review: {', '.join(late)}"] if late else []) + ([f"not checked before the final review: {', '.join(early)}"] if early else [])

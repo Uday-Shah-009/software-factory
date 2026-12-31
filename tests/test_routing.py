@@ -2,7 +2,7 @@ import itertools, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 import yaml
 from factory.core import DEFAULT_APPROVAL_NOTE, Factory, ROOT, load_yaml, prune, spec_meta, validate_workflow
-from factory.routing import decide, detect_risks, overlay, validate_policy
+from factory.routing import decide, detect_risks, overlay, review_problems, validate_policy
 
 POLICY = next(p for p in (ROOT / "policies/proposed/routing.yaml", ROOT / "policies/routing.yaml") if p.is_file())  # before or after activation
 
@@ -45,9 +45,9 @@ class RoutingTests(unittest.TestCase):
                  ("bug-fix", ["backend"], spec(), "bugfix", [], []),
                  ("refactor", ["frontend"], spec(), "refactor", [], []),
                  ("performance", ["backend"], spec(), "performance", [], []),
-                 ("new-feature", ["backend"], spec("- `app/notifications/email.py`"), "backend", ["cross-module"], ["impact-approval"]),
+                 ("new-feature", ["backend"], spec("- `app/notifications/email.py`"), "backend", ["cross-module"], []),
                  ("new-feature", ["backend", "frontend"], spec("- D:\\work\\backend\\app\\auth\\deps.py"), "feature", ["security-critical"],
-                  ["impact-approval", "security-review", "security-approval"])]
+                  ["security-review"])]
         for intent, repos, text, wf, labels, gates in cases:
             with self.subTest(intent=intent, repos=repos, wf=wf):
                 d = self.route(intent, repos, text)
@@ -57,24 +57,53 @@ class RoutingTests(unittest.TestCase):
         d = self.route("bug-fix", ["backend"], spec("- `app/auth/deps.py`"))
         ids = [s["id"] for s in d["stages"]]
         self.assertEqual(d["workflow"], "bugfix"); self.assertIn("reproduce", ids)
-        self.assertEqual(d["gates"], ["impact-approval", "security-review", "security-approval"])
+        self.assertEqual(d["gates"], ["security-review"])  # a quality gate; its findings go to the final review
         deps = self.deps(d)
-        self.assertEqual((deps["plan"], deps["security-review"], deps["security-approval"], deps["final-approval"]),
-                         (["impact-approval"], ["review"], ["security-review"], ["security-approval"]))
-        self.assertEqual(d["approvals"], 4)
+        self.assertEqual((deps["plan"], deps["security-review"], deps["final-approval"]), (["impact"], ["review"], ["security-review"]))
+        self.assertEqual((d["approvals"], d["reviews"], d["extra_approvals"]), (2, {"plan": "contract-approval", "final": "final-approval"}, []))
+
+    def test_exactly_two_normal_reviews_on_every_route(self):
+        risky = spec("- `app/auth/deps.py`\n- `app/notifications/x.py`\n- `migrations/001.sql`")
+        for intent in ("new-feature", "modification", "bug-fix", "refactor", "performance"):
+            for repos in (["backend"], ["frontend"], ["backend", "frontend"]):
+                with self.subTest(intent=intent, repos=repos):
+                    text = risky if "backend" in repos else spec("- `app/auth/x.ts`")
+                    d = self.route(intent, repos, text)
+                    self.assertEqual((d["approvals"], sorted(d["reviews"]), d["extra_approvals"]), (2, ["final", "plan"], []))
+
+    def test_operator_extra_gates_add_approvals_beyond_the_two_reviews(self):
+        d = decide(self.policy, "new-feature", ["backend"], spec("- `app/auth/x.py`"), (), self.wfs, None, VERIFIED, ["impact-approval", "security-approval"])
+        self.assertEqual((d["approvals"], d["extra_approvals"], sorted(d["reviews"])), (4, ["impact-approval", "security-approval"], ["final", "plan"]))
+        self.assertEqual(self.deps(d)["security-approval"], ["security-review"])
+
+    def test_routing_refuses_a_workflow_without_the_review_structure(self):
+        impl = {"id": "impl", "type": "agent", "agent": "dev", "repo": "backend"}
+        cases = {"no plan review": [impl, {"id": "ok", "type": "approval", "review": "final", "dependsOn": ["impl"]}],
+                 "implementation before": [{"id": "p", "type": "approval", "review": "plan"}, impl,
+                                           {"id": "ok", "type": "approval", "review": "final", "dependsOn": ["impl", "p"]}],
+                 "not checked before": [{"id": "p", "type": "approval", "review": "plan"}, {**impl, "dependsOn": ["p"]},
+                                        {"id": "ok", "type": "approval", "review": "final", "dependsOn": ["p"]}]}
+        for why, stages in cases.items():
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, "requires a plan review and a final review"):
+                decide(self.policy, "new-feature", ["backend"], spec(), (), {**self.wfs, "x": stages}, "x", VERIFIED)
 
     def test_schema_change_is_an_approved_path_not_a_refusal(self):
         d = self.route("new-feature", ["backend"], spec("- `db/schema.sql`\n- `app/models.py`"))
-        self.assertEqual((d["labels"], d["gates"]), (["schema-change"], ["impact-approval", "schema-approval"]))
-        gate = next(s for s in d["stages"] if s["id"] == "schema-approval")
-        self.assertTrue(gate["noteRequired"]); self.assertEqual(gate["dependsOn"], ["approve-plan"])
-        self.assertEqual(self.deps(d)["implement"], ["schema-approval"])
+        self.assertEqual((d["labels"], d["gates"], d["approvals"]), (["schema-change"], ["db-prerequisites", "db-migrate"], 2))
+        deps = self.deps(d)
+        # prerequisites right after validation (before impact and planning); the migration after the implementation, before its tests
+        self.assertEqual((deps["db-prerequisites"], deps["impact"], deps["db-migrate"], deps["tests"]), (["validate"], ["db-prerequisites"], ["implement"], ["db-migrate"]))
+        gate = next(s for s in d["stages"] if s["id"] == "db-migrate")
+        self.assertEqual((gate["type"], gate["repo"], gate["check"]), ("command", "backend", "db-migrate"))
         both = self.route("bug-fix", ["backend"], spec("- `migrations/001.sql`\n- `app/auth/x.py`"))
-        self.assertEqual(both["gates"], ["impact-approval", "schema-approval", "security-review", "security-approval"])
+        self.assertEqual(both["gates"], ["db-prerequisites", "db-migrate", "security-review"])
+        self.assertEqual(self.deps(both)["reproduce"], ["db-prerequisites"])
+        with self.assertRaisesRegex(ValueError, "Cannot enforce gate db-migrate on workflow 'frontend'"):
+            self.route("new-feature", ["frontend"], spec("- `web/migrations/001.sql`"))
 
     def test_uncertain_impact_is_gated(self):
         none = self.route("new-feature", ["backend"], spec("- the todo list somewhere"), inspect={"repos": ["backend"], "verified": [], "importers": {}})
-        self.assertEqual((none["labels"], none["gates"]), (["needs-investigation"], ["impact-approval"]))
+        self.assertEqual((none["labels"], none["gates"]), (["needs-investigation"], []))  # shown at the plan review
         self.assertIn("lists no paths", none["reasons"][-1])
         bad = self.route("new-feature", ["backend"], spec("- `app/nowhere.py`"), inspect={"repos": ["backend"], "verified": [], "importers": {}})
         self.assertIn("no path under Affected components exists", "; ".join(bad["risks"]["uncertain"]))
@@ -95,23 +124,24 @@ class RoutingTests(unittest.TestCase):
                 target = r["workflow"] if isinstance(r["workflow"], str) else r["workflow"].get(",".join(repos))
                 stages = prune(self.wfs[target], repos)
                 with self.subTest(route=name, repos=repos):
-                    self.assertGreaterEqual(sum(s["type"] == "approval" for s in stages), r["require"]["approvals"])
+                    self.assertEqual(review_problems(stages), [])
                     self.assertTrue(set(r["require"].get("stages", [])) <= {s["id"] for s in stages})
                     self.assertEqual({s["repo"] for s in stages if "repo" in s}, set(repos))
-                    every = overlay(stages, self.policy["gates"], set(self.policy["gates"]), target)  # every gate can be enforced
+                    db = {"db-prerequisites", "db-migrate"} if "backend" not in repos else set()  # need the backend implementation; refused otherwise
+                    every = overlay(stages, self.policy["gates"], set(self.policy["gates"]) - db, target)  # every other gate can be enforced
                     self.assertTrue(validate_workflow({"stages": every}))
 
     def test_override_never_drops_gates(self):
         d = self.route("new-feature", ["backend", "frontend"], override="bugfix")
         self.assertEqual((d["workflow"], d["override"]), ("bugfix", True)); self.assertIn("operator override", d["reasons"][-1])
         d = self.route("new-feature", ["backend"], risks=["security"], override="performance")
-        self.assertEqual(d["gates"], ["impact-approval", "security-review", "security-approval"])
+        self.assertEqual(d["gates"], ["security-review"])
         with self.assertRaisesRegex(ValueError, "Override refused: route bugfix.*missing reproduce"): self.route("bug-fix", ["backend"], override="backend")
         with self.assertRaisesRegex(ValueError, "does not exist"): self.route("new-feature", ["backend"], override="nope")
         lean = {**self.wfs, "lean": [{"id": "build", "type": "agent", "agent": "dev", "repo": "backend"}, {"id": "ok", "type": "approval", "dependsOn": ["build"]},
                                       {"id": "ok2", "type": "approval", "dependsOn": ["ok"]}]}
-        with self.assertRaisesRegex(ValueError, "Cannot enforce gate impact-approval on workflow 'lean'"):
-            decide(self.policy, "new-feature", ["backend"], spec(), ["shared-module"], lean, "lean", VERIFIED)
+        with self.assertRaisesRegex(ValueError, "Cannot enforce gate security-review on workflow 'lean'"):
+            decide(self.policy, "new-feature", ["backend"], spec(), ["security"], lean, "lean", VERIFIED)
 
     def test_bad_inputs(self):
         with self.assertRaisesRegex(ValueError, "Unknown risk flags: sneaky"): self.route("new-feature", ["backend"], risks=["sneaky"])
@@ -176,7 +206,7 @@ class RoutedRunTests(unittest.TestCase):
         r = self.f.intake("bug-fix", "Fix totals", ["backend"], spec(), config_file=self.cfg, tasks_dir=self.base / "tasks", risks=["shared-module"])
         st = self.f.status(r["run"])
         self.assertEqual((st["workflow"], st["routing"]["labels"]), ("bugfix", ["cross-module"]))
-        self.assertIn("impact-approval", [s["id"] for s in st["stages"]]); self.assertNotIn("stages", st["routing"])
+        self.assertEqual([s["id"] for s in st["stages"] if s["type"] == "approval"], ["contract-approval", "final-approval"]); self.assertNotIn("stages", st["routing"])
         self.assertFalse(any(s.get("repo") == "frontend" for s in st["stages"]))
         self.assertIn("routed", [e["event"] for e in st["events"]])
         self.assertIn("risks=shared-module", Path(r["spec"]).read_text(encoding="utf-8"))
@@ -225,19 +255,15 @@ class RoutedRunTests(unittest.TestCase):
         self.done(run, "validate")
         self.assertIn("not gated for: security", self.done(run, "impact", evidence="x\nRisk flags: security, shared-module")["output"])
 
-    def test_schema_approval_needs_an_explicit_note(self):
-        run = self.start("new-feature", "- `app/routes/todos.py`\n- `db/schema.sql`")
-        self.assertIn("schema-approval", [s["id"] for s in self.f.status(run)["stages"]])
-        self.done(run, "validate"); self.done(run, "impact", evidence="x\nRisk flags: database-schema")
-        self.f.approve(run, "impact-approval", "impact reviewed"); self.done(run, "plan"); self.f.approve(run, "approve-plan", "ok")
-        with self.assertRaisesRegex(ValueError, "schema-approval needs an explicit note"): self.f.approve(run, "schema-approval", DEFAULT_APPROVAL_NOTE)
-        self.f.approve(run, "schema-approval", "due_at column applied by operator to the dev and test databases")
-        self.assertEqual(self.f._stage(run, "implement")["status"], "ready")
+    def test_schema_run_needs_a_registered_local_test_database(self):
+        with self.assertRaisesRegex(ValueError, "needs a registered local test database for backend: no database block"):
+            self.start("new-feature", "- `app/routes/todos.py`\n- `db/schema.sql`")
+        self.assertEqual(self.f.runs(), [])
 
     def test_unverifiable_paths_add_investigation_gate(self):
         run = self.start("new-feature", "- somewhere in the backend")
         st = self.f.status(run)
-        self.assertEqual(st["routing"]["labels"], ["needs-investigation"]); self.assertIn("impact-approval", [s["id"] for s in st["stages"]])
+        self.assertEqual(st["routing"]["labels"], ["needs-investigation"]); self.assertNotIn("impact-approval", [s["id"] for s in st["stages"]])
 
     def test_override_and_legacy_without_policy(self):
         p = self.base / "s.md"; p.write_text("# R\n<!-- factory: intent=bug-fix repos=backend -->\n" + spec())

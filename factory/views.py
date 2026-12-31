@@ -20,10 +20,11 @@ def registry(f):
 
 def env_names(f, runs=()):
     names = set()
+    db = lambda r: [r["database"]["url_env"]] if isinstance(r.get("database"), dict) and r["database"].get("url_env") else []
     for r in registry(f).values():
-        names |= set(((r or {}).get("requires") or {}).get("env") or [])
+        names |= set(((r or {}).get("requires") or {}).get("env") or []) | set(db(r or {}))
     for st in runs:
-        for r in st["repos"].values(): names |= set((r.get("requires") or {}).get("env") or [])
+        for r in st["repos"].values(): names |= set((r.get("requires") or {}).get("env") or []) | set(db(r))
     return sorted(names)
 
 def scrub(x):
@@ -67,6 +68,7 @@ def task_summary(f, st):
             "repos": sorted(st["repos"]), "runtime": st["runtime"], "created": st["created"], "selected": st["selected"],
             "stages": len(st["stages"]), "completed": by("completed"), "running": by("running"), "failed": by("failed"),
             "approvals": [s["id"] for s in st["stages"] if s["type"] == "approval" and s["status"] == "ready"],
+            "reviews": reviews(st), "blockers": blockers(st),
             "concurrency": f.concurrency(st["id"])["limit"]}
 
 def tasks(f):
@@ -97,11 +99,13 @@ def task(f, run):
     usage = {}
     for r in f.db.execute("SELECT stage,metric,SUM(amount) a FROM usage WHERE run_id=? GROUP BY stage,metric", (run,)):
         usage.setdefault(r["stage"], {})[r["metric"]] = r["a"]
-    stages = [{k: s.get(k) for k in ("id", "type", "agent", "repo", "check", "dependsOn", "status", "attempt", "gate", "baseline", "output")} | {"usage": usage.get(s["id"], {})} for s in st["stages"]]
+    from .core import review_of
+    stages = [{k: s.get(k) for k in ("id", "type", "agent", "repo", "check", "dependsOn", "status", "attempt", "gate", "baseline", "output")} | {"review": review_of(s)} | {"usage": usage.get(s["id"], {})} for s in st["stages"]]
     out = {**task_summary(f, st), "spec": st["spec"], "stages": stages, "repairs": st["repairs"], "routing": st["routing"],
            "failure_policy": st["failure_policy"], "events": [event(e) for e in st["events"]][-300:], "budget": budget(f, st, avg),
            "avg_tokens": {"value": avg, "samples": n}, "pull_requests": st["pull_requests"],
-           "checkpoint": checkpoint_state(f, run), "can": controls(f, st)}
+           "checkpoint": checkpoint_state(f, run), "can": controls(f, st),
+           "review_report": review(f, run) if any(s["type"] == "approval" and s["status"] == "ready" for s in st["stages"]) else None}
     return safe(f, out, [st])
 
 def checkpoint_state(f, run):
@@ -197,9 +201,11 @@ def quality(f, run):
     def item(label, s, kind):
         return {"label": label, "kind": kind, "stage": s["id"], "status": state(s), "attempt": s["attempt"], "rerun_pending": s["id"] in invalidated and s["status"] != "completed",
                 "evidence": s["output"][-4000:]}
-    groups = {"tests": [], "integration": [], "browser": [], "reviews": []}
+    groups = {"database": [], "tests": [], "integration": [], "browser": [], "reviews": []}
     for s in st["stages"]:
-        if s["type"] == "command":
+        if s.get("check") in ("db-prereq", "db-migrate"):
+            groups["database"].append(item("Database prerequisites" if s["check"] == "db-prereq" else "Local test migration", s, "command"))
+        elif s["type"] == "command":
             label = next((n for n, r in CHECKS if r.search(s.get("check") or "") or r.search(s["id"])), None)
             extra = next((g for g, r in EXTRA if r.search(s.get("check") or "")), None)
             (groups["browser"] if label else groups[extra] if extra else groups["tests"]).append(item(label or f"{s['repo']} {s['check']}", s, "command"))
@@ -319,3 +325,74 @@ def overview(f):
                     "running_agents": running, "repositories": sorted(registry(f)), "recent": recent,
                     "budgets": [{"task": st["title"], "task_ref": st["id"], **budget(f, st, avg)} for st in active],
                     "requests": f.requests(), "health": health(f)}, runs)
+
+def _cut(text, n=6000):
+    text = text or ""
+    return text if len(text) <= n else text[:n] + f"\n[... {len(text) - n} more characters in the stage evidence ...]"
+
+def blockers(st):
+    """Exceptional blockers recorded by the engine (lines starting 'Blocker:' in a failed stage) and repair pauses."""
+    out = [{"stage": s["id"], "reason": m} for s in st["stages"] if s["status"] == "failed" for m in re.findall(r"^Blocker: (.+)$", s["output"] or "", re.M)]
+    return out + [{"stage": r["stage"], "reason": r["reason"]} for r in st["repairs"] if r["outcome"] == "needs-human"]
+
+def reviews(st):
+    from .core import review_of
+    return [{"kind": review_of(s), "stage": s["id"], "status": s["status"], "note": s["output"] if s["status"] == "completed" else None}
+            for s in st["stages"] if review_of(s)]
+
+def changed_files(r):
+    diff, new = git(r["worktree"], "diff", "--no-renames", "--name-status", r["base"], "--"), git(r["worktree"], "ls-files", "--others", "--exclude-standard")
+    if diff is None or new is None: return ["(could not read the diff)"]
+    return [l.replace("\t", " ", 1) for l in diff.splitlines() if l.strip()] + ["A " + p for p in new.splitlines() if p.strip()]
+
+def review(f, run, stage=None):
+    """What the operator reviews at the plan or the final review point, assembled from persisted records only."""
+    from .core import review_of
+    st = f.status(run); by = {s["id"]: s for s in st["stages"]}
+    stage = stage or next((s["id"] for s in st["stages"] if s["type"] == "approval" and s["status"] == "ready"), None)
+    kind = review_of(by[stage]) if stage in by else None
+    outs = lambda pred: [{"stage": s["id"], "status": s["status"], "output": _cut(s["output"])} for s in st["stages"] if pred(s)]
+    routing = st["routing"] or {}
+    rep = {"title": st["title"], "stage": stage, "review": kind, "reviews": reviews(st), "labels": routing.get("labels", []),
+           "risks": routing.get("risks", {}), "database": outs(lambda s: s.get("check") in ("db-prereq", "db-migrate")), "blockers": blockers(st)}
+    if kind == "plan":
+        rep |= {"requirements": st["spec"], "impact": outs(lambda s: s.get("agent") == "impact-analyst"), "plan": outs(lambda s: s.get("agent") == "planner")}
+    elif kind == "final":
+        q = quality(f, run)
+        usage = f.db.execute("SELECT SUM(amount) FROM usage WHERE run_id=? AND metric='tokens'", (run,)).fetchone()[0]
+        ivs = intervals(st)
+        rep |= {"requirements": st["spec"], "plan": outs(lambda s: s.get("agent") == "planner"),
+                "implementation": outs(lambda s: s["type"] == "agent" and s.get("repo")),
+                "changed_files": {n: changed_files(r) for n, r in st["repos"].items()},
+                "api_contract": outs(lambda s: s.get("agent") == "qa"),
+                "tests": [{"stage": s["id"], "repo": s.get("repo"), "check": s.get("check"), "status": s["status"], "result": (s["output"] or "").split("\n", 1)[0]}
+                          for s in st["stages"] if s["type"] == "command" and s.get("check") not in ("db-prereq", "db-migrate")],
+                "findings": outs(lambda s: s.get("agent") == "reviewer"), "acceptance": q["acceptance"], "repairs": st["repairs"],
+                "limitations": [f"{i['label']}: {i['status']}" for g in q["groups"].values() for i in g if i["status"] in ("not configured", "not executed")],
+                "tokens": {"reported": usage, "note": None if usage is not None else "unmetered: the runtime reported no usage"},
+                "time": {"run_seconds": _secs(st["created"], now()), "stage_seconds": round(sum(_secs(b, e) for _, _, b, e, _ in ivs if e), 1)}}
+    rep["markdown"] = review_markdown(rep)
+    return safe(f, rep, [st])
+
+def review_markdown(r):
+    h = {"plan": "Review 1 of 2: plan", "final": "Review 2 of 2: final"}.get(r["review"], "Checkpoint")
+    lines = [f"# {h} — {r['title']}", ""]
+    if r["labels"]: lines += ["Risk labels: " + ", ".join(r["labels"]), ""]
+    def block(title, items):
+        if items: lines.extend([f"## {title}", *[f"### {i['stage']} ({i['status']})\n{i['output']}" for i in items], ""])
+    if r["blockers"]: lines += ["## Exceptional blockers", *[f"- {b['stage']}: {b['reason']}" for b in r["blockers"]], ""]
+    block("Database prerequisites and migration", r["database"])
+    if r["review"] == "plan":
+        block("Impact report", r["impact"]); block("Consolidated plan", r["plan"])
+    if r["review"] == "final":
+        block("Approved plan", r["plan"]); block("Implementation", r["implementation"])
+        lines += ["## Changed files", *[f"- {n}: {f}" for n, fs in r["changed_files"].items() for f in fs], ""]
+        block("API contract and integration verification", r["api_contract"])
+        lines += ["## Tests", *[f"- {t['stage']} ({t['repo']} {t['check']}): {t['status']} {t['result']}" for t in r["tests"]], ""]
+        block("Security and code review findings", r["findings"])
+        lines += ["## Acceptance criteria", f"Status: {r['acceptance']['status']}", *[f"- {c}" for c in r["acceptance"]["criteria"]], ""]
+        lines += ["## Repairs", *([f"- {x['stage']} -> {x['target']}: {x['decision']} ({x['category']}) {x['reason']}" for x in r["repairs"]] or ["- None"]), ""]
+        lines += ["## Limitations", *([f"- {x}" for x in r["limitations"]] or ["- None recorded"]), ""]
+        lines += [f"Tokens: {r['tokens']['reported'] if r['tokens']['reported'] is not None else r['tokens']['note']}",
+                  f"Time: run {r['time']['run_seconds']} s wall clock, {r['time']['stage_seconds']} s in stages"]
+    return "\n".join(lines)

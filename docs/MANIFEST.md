@@ -1,6 +1,6 @@
-# Distributable files (2.0.0-rc.2)
+# Distributable files (2.0.0-rc.2 with unreleased V2.1)
 
-What `git add -A` stages from a clean checkout with the shipped `.gitignore` (113 files). Everything else (local state, personal settings, project knowledge, task specs, credentials, `.venv`, `node_modules`, build output) is ignored. Regenerate before a release and compare.
+What `git add -A` stages from a clean checkout with the shipped `.gitignore` (129 files). Everything else (local state, personal settings, project knowledge, task specs, credentials, `.venv`, `node_modules`, build output) is ignored. Regenerate before a release and compare.
 
 ```
 .claude/agents/backend-developer.md
@@ -26,6 +26,8 @@ ROADMAP.md
 SECURITY.md
 VERSION
 dashboard/e2e/dashboard.e2e.mjs
+dashboard/e2e/reviews.e2e.mjs
+dashboard/e2e/reviews_fixture.py
 dashboard/index.html
 dashboard/package-lock.json
 dashboard/package.json
@@ -68,6 +70,7 @@ factory/analytics.py
 factory/api.py
 factory/context.py
 factory/core.py
+factory/database.py
 factory/doctor.py
 factory/forges/__init__.py
 factory/forges/github.py
@@ -100,6 +103,18 @@ templates/projects/multi-repo-enterprise.yaml
 templates/projects/react-express-postgres.yaml
 templates/projects/react-fastapi-postgres.yaml
 tests/__init__.py
+tests/e2e_postgres/run.py
+tests/e2e_postgres/template/.gitignore
+tests/e2e_postgres/template/api/package-lock.json
+tests/e2e_postgres/template/api/package.json
+tests/e2e_postgres/template/api/prisma/migrations/20260101000000_init/migration.sql
+tests/e2e_postgres/template/api/prisma/migrations/migration_lock.toml
+tests/e2e_postgres/template/api/prisma/schema.prisma
+tests/e2e_postgres/template/api/src/app.js
+tests/e2e_postgres/template/api/test/tasks.test.js
+tests/e2e_postgres/template/web/app.js
+tests/e2e_postgres/template/web/check.mjs
+tests/e2e_postgres/template/web/package.json
 tests/test_context.py
 tests/test_dashboard.py
 tests/test_doctor.py
@@ -110,6 +125,7 @@ tests/test_parallel.py
 tests/test_publish.py
 tests/test_release.py
 tests/test_routing.py
+tests/test_v21.py
 workflows/backend.yaml
 workflows/bugfix.yaml
 workflows/feature.yaml

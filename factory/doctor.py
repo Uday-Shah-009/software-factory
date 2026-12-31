@@ -3,7 +3,7 @@ Deterministic. Never reads secret files, never prints env values, never contacts
 import importlib.util, json, os, re, shutil, socket, sqlite3, subprocess, sys
 from pathlib import Path
 import yaml
-from .core import ROLES_DIR, load_yaml, validate_workflow, git, executable, prune, bind
+from .core import DB_CHECKS, ROLES_DIR, load_yaml, validate_workflow, git, executable, prune, bind, slots
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 NAME = re.compile(r"[a-z][a-z0-9-]*")
@@ -311,7 +311,9 @@ def preflight(root, workflow, config=None, repos=None, served=None):
     try:
         stages = validate_workflow(load_yaml(path))
         if repos: stages = prune(stages, repos)
-        if served: stages = bind(stages, served, {k: (v or {}).get("checks") for k, v in (load_yaml(config).get("repositories") or {}).items()})
+        registry = (load_yaml(config).get("repositories") or {}) if config.is_file() else {}
+        if served is None and registry: served = slots(registry)  # the same role resolution run creation uses
+        if served: stages = bind(stages, served, {k: (v or {}).get("checks") for k, v in registry.items()})
     except (OSError, ValueError, yaml.YAMLError) as e:
         names = ", ".join(p.stem for p in sorted((root / "workflows").glob("*.yaml")))
         return report([item("workflow", workflow, "fail", str(e), f"Available workflows: {names or 'none'}")])
@@ -325,15 +327,33 @@ def preflight(root, workflow, config=None, repos=None, served=None):
     out += reg
     if repos is None: return report(out)
     sources = {}
+    roles = lambda n: ", ".join((repos[n] or {}).get("serves") or [n]) if isinstance(repos[n], dict) else n
     for name in needed:
         if name not in repos:
-            out.append(item("repo " + name, "registered", "fail", f"workflow '{workflow}' needs it; registered: {', '.join(repos)}", "Run /factory setup to register it")); continue
-        checks = sorted({s["check"] for s in stages if s.get("repo") == name and s["type"] == "command"})
-        out += repository(name, repos[name], config, checks)
+            who = "; ".join(f"{n} serves {roles(n)}" for n in repos) or "none"
+            out.append(item("role " + name, "served", "fail", f"workflow '{workflow}' needs a repository serving role '{name}'; registered: {who}",
+                            f"Add '{name}' to the serves list of the repository that implements it, or register one (/factory setup)")); continue
+        stage_checks = {s["check"] for s in stages if s.get("repo") == name and s["type"] == "command"}
+        out += repository(name, repos[name], config, sorted(stage_checks - DB_CHECKS))
+        if stage_checks & DB_CHECKS: out += database(name, repos[name])
         if isinstance(repos[name], dict) and repos[name].get("path"):
             sources.setdefault(str((config.parent / repos[name]["path"]).resolve()).lower(), []).append(name)
-    out += [item("registry", "distinct paths", "fail", f"{', '.join(n)} share one path", "Each repository of a workflow needs its own path") for n in sources.values() if len(n) > 1]
+    out += [item("registry", "distinct paths", "fail", f"{', '.join(n)} share one path", "A monorepo is one entry that serves several roles (serves: [backend, frontend])") for n in sources.values() if len(n) > 1]
     return report(out)
+
+def database(name, entry):
+    """Registry configuration of the local test database a migrating run needs; the URL value is never read here."""
+    from .database import validate
+    cfg = (entry or {}).get("database") if isinstance(entry, dict) else None
+    if not cfg:
+        return [item("repo " + name, "database", "fail", "the run applies an approved migration but no local test database is registered",
+                     "Add database: {provider, url_env, designation: local-test, migrations: {tool}} to this repository in repositories.local.yaml (docs/REFERENCE.md)")]
+    problems = validate(cfg)
+    if problems: return [item("repo " + name, "database", "fail", "; ".join(problems), "Fix the database block in repositories.local.yaml (docs/REFERENCE.md)")]
+    env = cfg["url_env"] in os.environ
+    return [item("repo " + name, "database", "ok", f"{cfg['provider']} via {cfg['migrations']['tool']}, designated {cfg['designation']}"),
+            item("repo " + name, "database env " + cfg["url_env"], "ok" if env else "warn", "set" if env else "not set",
+                 "" if env else f"Set {cfg['url_env']} to the local test database URL before the run reaches db-prerequisites")]
 
 def readiness(name, req):
     """Strict requires check before a command stage: env names set and loopback services up."""

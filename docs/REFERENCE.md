@@ -59,12 +59,12 @@ The CLI accepts agent evidence as a Markdown/text file supplied by the controlle
 ## Workflow routing (V2 Phase 2, active)
 `policies/routing.yaml` and the `bugfix`, `refactor` and `performance` workflows are active. Without the policy file, V1 repo-set selection applies (`F doctor` reports which).
 
-- Base route from the intent: feature (backend-only → `backend`, frontend-only → `frontend`, both → `feature`), bugfix (`reproduce` QA baseline), refactor (test runs on the unchanged code before implementation), performance (`baseline-measure` QA baseline). Each route's `require` (minimum approvals, required stages) is checked on the chosen workflow, operator overrides (`--workflow`) included.
-- Risks add gates, never replace or remove stages. Gates are spliced right after their first existing anchor, and the anchor's dependents move behind the gate. A gate that cannot be anchored refuses the run. A security bugfix keeps `reproduce` and gains `impact-approval`, `security-review` and `security-approval`. Labels are derived from risks: security-critical, cross-module, schema-change, needs-investigation.
+- Base route from the intent: feature (backend-only → `backend`, frontend-only → `frontend`, both → `feature`), bugfix (`reproduce` QA baseline), refactor (test runs on the unchanged code before implementation), performance (`baseline-measure` QA baseline). Each route's `require` is checked on the chosen workflow, operator overrides (`--workflow`) included: `reviews: [plan, final]` means exactly one plan review (an approval stage with `review: plan`) that every implementation stage waits for, and exactly one final review (`review: final`) that waits for every other stage; plus any required stages. Older policies with `approvals: N` still validate.
+- Risks add gates, never replace or remove stages. Gates are spliced right after their first existing anchor, and the anchor's dependents move behind the gate. A gate that cannot be anchored refuses the run. Since V2.1 risks add automated gates, not routine approvals: security adds `security-review`; database-schema adds `db-prerequisites` and `db-migrate`; shared-module and uncertain add none and are shown at the plan review. A security bugfix keeps `reproduce` and gains `security-review`, whose findings go to the final review. `impact-approval` and `security-approval` remain available as extra gates through `factory.local.yaml approvals.gates`. Labels are derived from risks: security-critical, cross-module, schema-change, needs-investigation.
 - Risk evidence comes from three sources: paths under `## Affected components` that match `risks.*.paths`; direct importers of those files in the dependency graph that match them; classifier flags (`--risks`). Keywords are advisory only.
-- Schema changes are an approved path, not a refusal: `impact-approval`, then `schema-approval` before any implementation. Agents never write or apply migrations (blocked paths). The operator applies the change outside the factory, or confirms it was applied earlier, and approves with a note. The engine refuses the default note (`noteRequired`).
+- Schema changes are an approved path, not a refusal: see [Local test database and migrations](#local-test-database-and-migrations-v21). Runs created before V2.1 keep their `schema-approval` checkpoint, which still needs an explicit note (`noteRequired`).
 - Uncertainty is handled conservatively in two ways:
-  - If no Affected-components path exists at the repos' base revision, the engine adds `uncertain` (`impact-approval`).
+  - If no Affected-components path exists at the repos' base revision, the engine adds `uncertain` (label needs-investigation, shown at the plan review).
   - The impact stage must end its evidence with `Risk flags: none|uncertain|<risks>`. The engine fails it when the line is missing, says `uncertain`, names an unknown risk, or names a risk the run has no gates for. Gates are fixed at creation, so that last case means a new run.
 - Baselines (`baseline: true`) must run with every covered repo at its base commit and unchanged. Their evidence records `Baseline revision: <repo>@<sha> (clean)` and is fingerprinted as `base:<repo>`. Approvals check that binding instead of the current diff.
 - Pruning: a run uses only its repositories' stages, with transitive dependencies reduced. `feature` pruned to frontend equals `frontend.yaml` (tested).
@@ -150,9 +150,98 @@ What the dashboard can and cannot do:
 Security model: the API binds to 127.0.0.1, answers only loopback clients and loopback `Host` headers (DNS rebinding), sends no CORS headers, and requires for every state change a per-process session token (readable only same-origin), an allowed `Origin` and a JSON body. Every dashboard action, including refusals and requests blocked by these checks, is written to `<state>/audit/operator.jsonl` and, for task actions, as an `operator-action` event. Responses are redacted (declared env values and secret patterns; token and state keys dropped; checkpoint presentation details withheld). There is no multi-user authentication: keep it local, and keep the state directory private.
 
 Dashboard end-to-end test (isolated state, cached `playwright-core` and an installed Chrome; nothing is downloaded): start an API on isolated state, then `node dashboard/e2e/dashboard.e2e.mjs` with `PLAYWRIGHT_CORE`, `CHROME`, `BASE` and `SHOTS` set (see the header of the file).
+The review-model test builds its own fixture: `python dashboard/e2e/reviews_fixture.py <new dir> --serve 8770`, then
+`node dashboard/e2e/reviews.e2e.mjs` with `BASE=http://127.0.0.1:8770` (plan review, migration status, exceptional
+blocker, final approval eligibility). Run one browser suite at a time, each against its own fixture.
 
 ## Integration with existing tools
 Native Claude Code skill/agents are provided as project files. Your existing frontend skill is not included; install or expose it in this project and specify its exact name for the frontend agent. Playwright/TestSprite are not provisioned. Register your real MCP servers and extend the QA agent tool allowlist with their exact authorized tool names; do not auto-install or give them production access. TestSprite may use an external service: approve what code/data may be sent. A missing required QA tool means blocked verification, not a pass.
 V1 does not run Claude automatically from Python or require a separate LLM API key. Native agent invocation depends on your installed Claude Code version and subscription limits. If unavailable, stop rather than simulate.
 ## What is intentionally deferred
 Parallel agents, centralized server/workers, external CI enforcement, agent cost telemetry (tokens are metered since Phase 4; cost is not), production schema management, automated git pushes and merges. These need separate designs. The real company repos, frontend workflow, MCP tool configuration and full live Claude session have not been tested here.
+
+## Local test database and migrations (V2.1)
+A repository with a database registers it once (operator-owned, in `repositories.local.yaml`; `/factory setup` asks):
+```yaml
+  app:
+    path: D:/work/app
+    serves: [backend, frontend]
+    checks: {test-backend: [...], test-frontend: [...]}
+    database:
+      provider: postgresql            # postgresql | mysql | sqlite
+      url_env: TEST_DATABASE_URL      # the env var NAME the tests read; its value is never read into evidence
+      tool_env: DATABASE_URL          # optional: the name the migration tool reads (gets the same URL)
+      designation: local-test         # required: your statement that this is a disposable local database
+      migrations:
+        tool: alembic                 # alembic | prisma | drizzle | django
+        cwd: backend                  # optional, inside the repository (a monorepo's backend folder)
+        # optional overrides (argv lists): upgrade, status, heads, verify, introspect, paths
+```
+Defaults per tool (commands run in `cwd`; each argv[0] must be a native executable on PATH, no `.cmd` launchers, as
+for checks, so Node tools run as `node node_modules/<package>/<entry>`):
+
+| Tool | Migration files | upgrade / status / heads / verify | Schema introspection (after the upgrade) |
+|---|---|---|---|
+| Prisma | `prisma/migrations/*/migration.sql` | `node node_modules/prisma/build/index.js migrate deploy` / `migrate status` | `prisma db pull --print`, parsed (models, `@map`, `@@map`) |
+| Alembic | `alembic/versions/*.py`, `migrations/versions/*.py` | `alembic upgrade head` / `alembic current` / `alembic heads` | SQLAlchemy inspector, run with `python` in the repository environment |
+| Django | `*/migrations/0*.py` | `python manage.py migrate` / `showmigrations` / – / `migrate --check` | `manage.py shell` with Django's connection introspection |
+| Drizzle | `drizzle/*.sql`, `drizzle/meta/*.json` | `node node_modules/drizzle-kit/bin.cjs migrate` | none by default: set `introspect` (below) on PostgreSQL or MySQL |
+
+On SQLite the engine reads the schema itself (read-only), whatever the tool. `introspect` is an argv that prints one
+JSON line `{"table": ["column", ...]}` for the target database; it overrides the default.
+
+Supported and verified (V2.1):
+
+| Provider | Tool | Status |
+|---|---|---|
+| PostgreSQL | Prisma 6 | Verified end to end: PostgreSQL 18.6, Prisma 6.19.3, Node 22, Express ([tests/e2e_postgres](../tests/e2e_postgres/run.py), Windows 11) |
+| SQLite | configured commands (`upgrade`, `status`, `verify`) | Verified by the automated suite with real SQLite migrations (`tests/test_v21.py`) |
+| PostgreSQL, MySQL, SQLite | Alembic, Django, Drizzle | Implemented (defaults, parsers, introspection) and unit-tested; not yet run against a real project |
+| MySQL | any | Configuration accepted; not verified. DDL is not transactional (see limitations) |
+
+Prisma 7 moved the datasource URL into `prisma.config.ts` and changed CLI options; it has not been tested.
+
+A run whose routing finds the `database-schema` risk gets two engine stages:
+1. `db-prerequisites`, right after spec validation and before impact analysis: the registry block, the URL in
+   `url_env` (scheme matches the provider), the authorization rules (designation, loopback host, a name that does not
+   look shared), TCP connectivity, the migration tool's executables, and the tool's status command run with the same
+   environment the tests use (driver and credentials). Every problem is listed at once and the stage fails with
+   `Blocker: prerequisites`. Fix the environment and retry the stage; nothing was implemented yet. Run creation itself
+   refuses a schema run whose repository has no valid `database` block.
+2. `db-migrate`, after the implementation stage and before that repository's tests. It needs the plan review's
+   authorization (see [SECURITY.md](../SECURITY.md#local-test-migrations-v21)), finds the new migration files,
+   checks them against the approved `### Migration scope`, reads the schema, then runs status, heads (single head),
+   upgrade, status (at head) and verify, reads the schema again and compares the two with the scope: every approved
+   `create_table`, `add_column`, `drop_table` and `drop_column` must show in the database, and every table or column
+   that changed must be accounted for by an approved operation. Indexes, constraints, types, renames and data changes
+   are listed as not checkable by introspection. Each command is recorded with its redacted output.
+   `db-prerequisites` also runs the introspection once, so a database that cannot be verified stops the run early.
+
+The planner must add `## Database migration` with the subsections Schema changes, Affected tables and relationships,
+Migration strategy, Data integrity, Effects on modules, Verification commands, Recovery strategy and Migration scope
+(`- add_column tasks.due_at`, one operation per line; operations: create_table, drop_table, rename_table, add_column,
+drop_column, alter_column, rename_column, create_index, drop_index, add_constraint, drop_constraint, create_type,
+drop_type, modify_data). Without them the plan stage fails.
+
+Failures: a `Blocker:` line (prerequisites, target, scope, history, unverifiable operations, a schema change in the
+database that no approved operation explains, missing authorization) is an exceptional blocker; `F repair` refuses
+routine categories for it. Other failures (no migration file, several heads, a migration error, an applied revision
+edited afterwards, an approved change missing from the database after the upgrade) are routine implementation
+defects and go through the normal bounded repair. A migration that ran is recorded as applied even when a check
+after it fails, so the correction is always a new revision.
+
+## Review model (V2.1)
+Normal implementation runs stop for a human exactly twice:
+1. **Plan review** (`contract-approval`, `approve-plan` in `backend`): `F op checkpoint` returns `review: plan` and a
+   report with the impact report, the consolidated plan, the database prerequisites and the risk labels.
+2. **Final review** (`final-approval`, `approve-result`): only when every other stage completed (the engine refuses
+   otherwise). Its report covers the requirements, approved plan, implementation evidence, changed files per
+   repository, migration results, API contract verification (QA), tests, security and code review findings,
+   acceptance criteria, repairs, limitations (gates not configured or not run), reported tokens (or "unmetered") and
+   time. The decision is bound to that exact code and evidence. Nothing is merged or deployed.
+
+Between them the controller continues without asking. It stops only for an exceptional blocker: missing
+credentials or prerequisites, work beyond the approved plan, a new architecture or schema decision, a prohibited
+or unsafe operation, an exhausted hard budget or repair limit, or verification that cannot run. Spec-only intake stays
+spec-only. Runs created before V2.1 keep their stages and approvals; their checkpoints are labeled plan or final from
+the historical stage ids.

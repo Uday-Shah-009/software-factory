@@ -26,8 +26,8 @@ permissions, and drives AI agents inside your own Claude Code session. It is not
   environment variables (presence is checked, values are not read), and context packages, memory, logs and audit
   exports are redacted by content. Pushes and pull requests use your own `git`/`gh` credentials, and only after a
   one-time grant you give from your own terminal.
-- **Nothing is automatic beyond the run.** No commit, push, merge, deploy, migration or production access happens
-  without your explicit action. Automatic merging does not exist.
+- **Nothing is automatic beyond the run.** No commit, push, merge, deploy or production access happens without your
+  explicit action. Automatic merging does not exist. The one migration the engine applies itself is described below.
 
 ## Approvals
 
@@ -82,3 +82,45 @@ Do not expose the dashboard port to a network, for example through port forwardi
 - `.venv/`, `node_modules/`, build output and logs.
 
 Check `git status` before every commit anyway.
+
+## Local test migrations (V2.1)
+
+Approving a plan that contains a `## Database migration` section authorizes exactly one thing: the engine's
+`db-migrate` stage may apply the operations listed under `### Migration scope` to the database the run verified in
+`db-prerequisites`. It is a narrow, plan-bound permission, not a disabled protection:
+
+- **Target.** Only a database the operator registered for that repository (`database:` in the registry) with
+  `designation: local-test` (or `local-dev`), reached through a loopback host, whose name does not look like a shared
+  environment (prod, production, staging, live, replica). All three must hold; host or name alone never suffice. The
+  target fingerprint (provider, host, port, name, user, env var name) seen by `db-prerequisites` is bound to the plan
+  approval. If the env var points elsewhere at migration time, the stage blocks.
+- **Scope.** The plan approval records a hash of the plan and its scope list. If the plan changes or the review is
+  invalidated, the authorization lapses. Every operation in the new migration files is parsed (SQL, Alembic, Django).
+  An operation outside the scope, a destructive one that is not listed, or one the engine cannot parse (raw SQL in
+  variables, `RunPython`, unknown `op.` calls) blocks the run for the operator. So does an edit to a migration that
+  existed before the run. Applied revisions of the run are immutable: a fix is a new revision.
+- **Files.** Only the migration file patterns of that database open for writing, and only while the plan approval
+  stands. Everything else under protected or blocked paths stays protected.
+- **Who runs it.** The engine, as a subprocess with the project's own tool (Alembic, Prisma, Drizzle, Django or the
+  commands you configured), with the verified URL passed under the name the tool reads. Agents still cannot run
+  migration commands: the guard hook keeps blocking them, and an approval grant is still needed for any migration
+  outside this stage.
+- **Credentials.** The URL and password are never stored or returned. Evidence, events, context packages, the
+  dashboard and audit exports carry the fingerprint and `host:port/name` only, and command output is redacted.
+- **Failure.** A failed migration fails the stage with the tool's real output. On PostgreSQL and SQLite, DDL is
+  transactional, so the database stays at the last revision that applied. A routine defect in an in-scope migration
+  is repaired within the repair budget; a scope, target or history problem is an exceptional blocker that only the
+  operator resolves. Nothing is rolled back by hand and no failure is skipped.
+
+- **Verification.** The engine reads the schema from the database before and after the upgrade (natively for SQLite;
+  through the project's tool otherwise: `prisma db pull --print`, the SQLAlchemy inspector, Django introspection, or
+  your `introspect` command). An approved change missing from the database is a routine failure. A table or column
+  that changed without an approved operation behind it (a tool hook, a trigger, anything the file parser missed)
+  blocks the run for the operator.
+
+Limitations: the operation parser covers the common forms of each tool, not every dialect or ORM API. What it cannot
+read blocks the run, it is not passed. Introspection compares tables and columns only: column types, indexes,
+constraints, enum types and data changes are not compared. MySQL DDL is not transactional, so a failed MySQL
+migration can leave partial changes that the operator must inspect. Verified end to end: PostgreSQL with Prisma 6, and
+SQLite; Alembic, Django and Drizzle are implemented but not yet run against a real project (see
+[REFERENCE.md](docs/REFERENCE.md#local-test-database-and-migrations-v21)).

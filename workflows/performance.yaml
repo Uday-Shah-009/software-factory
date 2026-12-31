@@ -16,6 +16,7 @@ stages:
   dependsOn: [impact]
 - id: contract-approval
   type: approval
+  review: plan
   dependsOn: [plan]
 - id: baseline-measure
   type: agent
@@ -52,4 +53,5 @@ stages:
   dependsOn: [integration]
 - id: final-approval
   type: approval
+  review: final
   dependsOn: [review]

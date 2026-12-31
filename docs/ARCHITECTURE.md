@@ -65,7 +65,7 @@ route picks the workflow for the slot set. Risk evidence (affected paths, their 
 adds gate stages; gates never remove stages. `factory.local.yaml` can add more:
 
 ```yaml
-approvals: {gates: [impact-approval]}   # always, not only on risk
+approvals: {gates: [impact-approval]}   # an extra approval beyond the two normal reviews (opt-in)
 testing:   {gates: [e2e, security], mcp: [testsprite]}
 governance: {budgets: {cost_usd: {limit: 10}}, concurrency: {max_stages: 1}}
 ```
@@ -89,6 +89,26 @@ runs only. For each budget:
 
 Example: the shipped `feature: {agent_invocations: {limit: 60}}` with a local `agent_invocations: {limit: 30}` gives
 feature runs 30. A local limit of 100 gives feature runs 60 (the stricter shipped value) and other workflows 100.
+
+## Review model and database stages (V2.1)
+
+An implementation route has exactly two normal human review points, checked by routing (`require.reviews`): the
+plan review (every implementation stage waits for it) and the final review (it waits for every other stage).
+Between them the run is autonomous. Risks add automated gates (`security-review`, `db-prerequisites`,
+`db-migrate`), not approvals. `review_of()` in `core.py` labels a checkpoint plan or final, from the stage's `review:`
+or, for older snapshots, from the historical ids. `views.review()` assembles each review's report from persisted
+records only.
+
+```
+validate → db-prerequisites* → impact → plan → [plan review] → implementation ─┬→ db-migrate* → backend tests ─┐
+                                                                                └→ frontend tests ─────────────┴→ integration → review → security-review* → [final review]
+* only when routing finds the risk
+```
+
+`factory/database.py` owns the two engine stages. It parses the target URL without returning it, applies the
+authorization rules, checks that the migration files' operations stay inside the approved scope, runs the
+project's migration tool, and compares the schema it reads from the database before and after with that scope. The plan approval stores `dbauth:<run>` (plan hash, scope, target fingerprint).
+`check_paths` opens that repository's migration file patterns only while that authorization is valid.
 
 ## State and upgrades
 
@@ -124,4 +144,6 @@ The contract the engine guarantees to adapters is in [ADAPTERS.md](../ADAPTERS.m
 - The guard blocks role agents from the approval CLI and API through text matching only. Indirection gets past it, and any process of your user can still use the CLI and the API (see [SECURITY.md](../SECURITY.md)).
 - Under Claude Code, token usage is recorded only when the controller passes the runtime's reported count to `F usage`. Some invocations report none, and those show as unmetered.
 - The dashboard end-to-end test needs a locally installed `playwright-core` and Chrome, and is not part of CI.
+- Migration scope checking parses common SQL, Alembic and Django forms. Anything else blocks the run, it is not passed. Schema introspection compares tables and columns, not types, indexes, constraints or data. PostgreSQL with Prisma 6 and SQLite are verified end to end; Alembic, Django, Drizzle and MySQL are implemented but not yet run against a real project.
+- Only one database per repository, attached to the `backend` role's repository. A schema run spanning several backend repositories needs a `database` block on each.
 - MCP testing tools (TestSprite and others) are never installed by the factory. They count only when configured in `.mcp.json` and mentioned in the QA evidence.

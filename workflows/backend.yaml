@@ -7,8 +7,8 @@ stages:
   - {id: validate, type: agent, agent: spec-validator}
   - {id: impact, type: agent, agent: impact-analyst, dependsOn: [validate]}
   - {id: plan, type: agent, agent: planner, dependsOn: [impact]}
-  - {id: approve-plan, type: approval, dependsOn: [plan]}
+  - {id: approve-plan, type: approval, review: plan, dependsOn: [plan]}
   - {id: implement, type: agent, agent: backend-developer, repo: backend, dependsOn: [approve-plan]}
   - {id: tests, type: command, repo: backend, check: test, dependsOn: [implement]}
   - {id: review, type: agent, agent: reviewer, dependsOn: [tests]}
-  - {id: approve-result, type: approval, dependsOn: [review]}
+  - {id: approve-result, type: approval, review: final, dependsOn: [review]}

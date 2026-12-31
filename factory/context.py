@@ -44,7 +44,7 @@ def build(f, run, key, budget=DEFAULT_BUDGET):
     blocked = json.loads(f.db.execute("SELECT config FROM runs WHERE id=?", (run,)).fetchone()["config"]).get("blocked_paths", [])
     routing = st.get("routing") or {}
     repos = sorted(st["repos"])
-    env = sorted({n for r in st["repos"].values() for n in ((r.get("requires") or {}).get("env") or [])})  # their values are redacted
+    env = sorted({n for r in st["repos"].values() for n in [*((r.get("requires") or {}).get("env") or []), *([r["database"]["url_env"]] if r.get("database") else [])]})  # their values are redacted
 
     head = [f"# Context package: {st['title']} / {key}",
             f"Stage `{key}` ({stage['type']}" + (f", role `{stage['agent']}`" if stage.get("agent") else "") + (f", repository `{stage['repo']}`" if stage.get("repo") else "") + ").",

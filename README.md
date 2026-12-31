@@ -8,7 +8,7 @@ runtime (today Claude Code) only executes stages.
 
 - **Local-first.** Your code, state and evidence stay on your machine. Nothing is pushed, merged or deployed by the factory.
 - **Evidence, not claims.** Tests are real subprocess exit codes. A missing tool or integration is reported as not run, never as a pass.
-- **You decide.** Approvals are bound to the exact evidence you were shown. Migrations and remote writes need a one-time grant from your own terminal.
+- **You decide, twice.** An implementation run has two normal review points: the consolidated plan, and the final result. Everything between them (implementation, the approved local test migration, tests, reviews, bounded repairs) runs without further prompts, and stops only for an exceptional blocker. Each decision is bound to the exact evidence you were shown. Remote writes and any other migration need a one-time grant from your own terminal.
 - **Any stack.** Workflows talk about `backend` and `frontend` roles. Your repositories (single repo, several repos, a monorepo, many services) declare which roles they serve.
 
 Version: see [VERSION](VERSION). Changes: [CHANGELOG.md](CHANGELOG.md).
@@ -69,7 +69,7 @@ All commands: [docs/COMMANDS.md](docs/COMMANDS.md).
 
 ## What it does not do
 
-The factory never pushes, merges, deploys, applies database migrations or touches production on its own. It does not
+The factory never pushes, merges, deploys or touches production on its own. The only migration it applies is the one your approved plan scoped, against the local test database you registered and designated for it, then checks the resulting schema against that scope ([details and supported tools](docs/REFERENCE.md#local-test-database-and-migrations-v21)); never another database. It does not
 sandbox the operating system: protected paths, role permissions and the guard hook are checks and runtime hooks, not
 an OS-level sandbox. The dashboard is local and single-user, with no multi-user authentication. Under Claude Code the
 dashboard cannot start agents: requests queue until `/factory inbox`. See [Known limitations](docs/ARCHITECTURE.md#known-limitations)

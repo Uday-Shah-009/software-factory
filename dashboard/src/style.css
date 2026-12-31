@@ -285,3 +285,19 @@ textarea { width: 100%; resize: vertical; }
   .seg { flex-wrap: wrap; }
   .clip { max-width: 160px; }
 }
+
+/* V2.1: the two human review points and the autonomous stretch between them */
+.reviewTrack { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin: 4px 0 14px; }
+.reviewStep { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.reviewStep b { display: block; font-size: 13.5px; }
+.reviewStep small, .reviewAuto small { color: var(--muted); font-size: 12px; }
+.reviewDot { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--border); font-size: 13px; }
+.reviewStep.ready { border-color: var(--warn); background: var(--warn-soft); }
+.reviewStep.ready .reviewDot { border-color: var(--warn); color: var(--warn); }
+.reviewStep.completed .reviewDot { border-color: var(--ok); background: var(--ok); color: var(--ok-soft); }
+.reviewAuto { text-align: center; border-top: 2px dashed var(--border); padding-top: 6px; }
+.reviewAuto b { display: block; font-size: 12.5px; letter-spacing: .02em; }
+.card.blockers { border-color: var(--bad); background: var(--bad-soft); margin-bottom: 12px; }
+.reviewReport { margin: 10px 0; max-height: 480px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; background: var(--surface); }
+.reviewReport summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 720px) { .reviewTrack { grid-template-columns: 1fr; } .reviewAuto { border-top: 0; border-left: 2px dashed var(--border); text-align: left; padding: 0 0 0 10px; } }

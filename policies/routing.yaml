@@ -1,7 +1,11 @@
-# V2 Phase 2 routing policy (active).
-# Operator-owned. The AI classifier proposes an intent and risk flags; the engine applies these rules.
+# Routing policy (V2.1 review model). Operator-owned.
+# The AI classifier proposes an intent and risk flags; the engine applies these rules.
 # The intent picks the base route and workflow. Each risk adds gate stages to that workflow (overrides included);
 # risks never remove or replace stages. To lower a gate, edit this file.
+# Every implementation route has exactly two normal human review points: the plan review (approval stage with
+# review: plan, before any implementation) and the final review (review: final, after every other stage). Risks add
+# automated quality gates, not routine approvals; their findings are shown at those two reviews. Extra approval gates
+# remain available to the operator through factory.local.yaml approvals.gates (impact-approval, security-approval).
 
 intents:
   new-feature: feature
@@ -14,23 +18,30 @@ routes:
   feature:
     # Exact repo sets keep the V1 workflows: backend-only, frontend-only, full-stack.
     workflow: {backend: backend, frontend: frontend, "backend,frontend": feature}
-    require: {approvals: 2}
+    require: {reviews: [plan, final]}
   bugfix:
     workflow: bugfix
-    require: {approvals: 2, stages: [reproduce]}
+    require: {reviews: [plan, final], stages: [reproduce]}
   refactor:
     workflow: refactor
-    require: {approvals: 2}
+    require: {reviews: [plan, final]}
   performance:
     workflow: performance
-    require: {approvals: 2, stages: [baseline-measure]}
+    require: {reviews: [plan, final], stages: [baseline-measure]}
 
 # Spliced in this order, right after the first anchor that exists; the gate takes over the anchor's dependents.
 gates:
-  impact-approval: {type: approval, after: [impact]}                    # operator approves the impact report before planning
-  schema-approval: {type: approval, after: [contract-approval, approve-plan], noteRequired: true}
+  # Automated gates added by risks.
   security-review: {type: agent, agent: reviewer, after: [review]}
-  security-approval: {type: approval, after: [security-review]}
+  # Engine-owned database stages (factory/database.py). db-prerequisites runs right after spec validation and stops
+  # the run before any implementation if the registered local test database, its driver, tool or connectivity is
+  # missing. db-migrate applies exactly the migration the approved plan scoped, after the implementation that
+  # generated it and before the tests that need it.
+  db-prerequisites: {type: command, repo: backend, check: db-prereq, after: [validate]}
+  db-migrate: {type: command, repo: backend, check: db-migrate, after: [backend, implement]}
+  # Opt-in approval gates (factory.local.yaml approvals.gates); not added by any risk.
+  impact-approval: {type: approval, after: [impact]}                    # operator approves the impact report before planning
+  security-approval: {type: approval, after: [security-review, review]}
 
 # Path patterns match paths under "## Affected components" and the direct importers of those files (dependency graph);
 # they add the risk's gates. Keywords elsewhere in the spec (not Non-goals or Open questions) are advisory only.
@@ -40,21 +51,22 @@ risks:
     label: security-critical
     paths: ["*/auth/*", "*/access_control/*", "*/permissions/*", "*/security/*"]
     keywords: [authentication, authorization, password, access control, permission, encryption, secret, api key, access token]
-    gates: [impact-approval, security-review, security-approval]
+    gates: [security-review]
   shared-module:
     label: cross-module
     paths: ["*/notifications/*", "*/shared/*", "*/common/*"]
     keywords: [shared module, all applications, cross-module]
-    gates: [impact-approval]
+    gates: []                       # shown at the plan review; impact analysis must cover every consumer
   database-schema:
-    # Operator-approved schema path: agents never write or apply migrations (blocked paths). The operator applies the
-    # change outside the factory (or confirms it was applied earlier) and approves schema-approval with a note
-    # saying what was applied and where, before any implementation stage starts.
+    # The plan review authorizes the migration it scopes (## Migration scope), against the registered local test
+    # database verified by db-prerequisites. The implementer may then write new migration files only (the migration
+    # paths of that database); the engine applies them in db-migrate, refuses anything outside the scope, and never
+    # touches a database that is not designated local-test/local-dev on a loopback host.
     label: schema-change
-    paths: ["*/alembic/*", "*/migrations/*", "*/schema.sql", "*.sql"]
+    paths: ["*/alembic/*", "*/migrations/*", "*/schema.sql", "*.sql", "*/prisma/schema.prisma", "*/drizzle/*"]
     keywords: [migration, alter table, new column, schema change]
-    gates: [impact-approval, schema-approval]
+    gates: [db-prerequisites, db-migrate]
   uncertain:
     # Raised by the engine when no Affected-components path exists in the repositories, or by impact analysis.
     label: needs-investigation
-    gates: [impact-approval]
+    gates: []                       # shown at the plan review; impact analysis fails on 'uncertain' itself

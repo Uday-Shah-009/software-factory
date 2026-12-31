@@ -234,7 +234,7 @@ class LauncherTests(unittest.TestCase):
             finally:
                 blocker.close()
                 s = launch.stop(state)
-            self.assertTrue(s["stopped"])
+            self.assertTrue(s["stopped"], s)
             self.assertFalse(launch.alive(s["pid"]))   # the process itself has exited, not only the port
             self.assertIsNone(launch.probe(s["port"], 0.5))
             self.assertFalse((state / "dashboard.json").exists())
@@ -280,8 +280,13 @@ class StopTests(unittest.TestCase):
                 s = self.stop(True, other, busy=other is not None)
                 self.assertEqual((s["stopped"], s["stale"]), (False, True)); self.assertFalse(self.killed()); self.assertFalse(self.record.exists())
 
+    def test_a_missed_probe_under_load_is_retried_not_misread(self):
+        # the live server misses the first identity probes (slow under load), then answers: it is verified and stopped
+        s = self.stop([True, True, False], [None, None, self.me, None])
+        self.assertTrue(s["stopped"], s); self.assertTrue(self.killed()); self.assertFalse(self.record.exists())
+
     def test_unanswering_program_on_the_port_is_never_killed(self):
-        s = self.stop(True, None, busy=True)
+        s = self.stop(True, None, busy=True, timeout=0.5)
         self.assertEqual((s["stopped"], s["error"]), (False, True)); self.assertIn("not stopping an unverified process", s["detail"])
         self.assertFalse(self.killed()); self.assertTrue(self.record.exists())
 
@@ -296,8 +301,15 @@ class StopRealProcessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t, socket.socket() as other:
             other.bind(("127.0.0.1", 0)); other.listen(); port = other.getsockname()[1]
             state = Path(t); (state / "dashboard.json").write_text(json.dumps({"pid": os.getpid(), "port": port}), encoding="utf-8")
-            s = launch.stop(state)
+            s = launch.stop(state, timeout=2)
             self.assertEqual((s["stopped"], s.get("error")), (False, True)); self.assertTrue((state / "dashboard.json").exists())
+
+    def test_alive_reads_the_real_process_state(self):
+        self.assertTrue(launch.alive(os.getpid()))
+        p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()
+        self.assertFalse(launch.alive(p.pid))
+        with mock.patch.object(launch.subprocess, "run", side_effect=AssertionError("no tasklist parsing")):
+            self.assertTrue(launch.alive(os.getpid()))
 
 
 class ExampleConfigTests(unittest.TestCase):

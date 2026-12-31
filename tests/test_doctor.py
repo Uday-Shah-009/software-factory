@@ -50,7 +50,7 @@ class DoctorTests(unittest.TestCase):
     def test_preflight_unknown_repo_and_workflow(self):
         self.write({"path": str(self.repo), "checks": {"test": self.test}})
         rep = doctor.preflight(ROOT, "feature", self.cfg)  # needs frontend too
-        self.assertFalse(rep["ok"]); self.assertIn("fail", statuses(rep, "registered"))
+        self.assertFalse(rep["ok"]); self.assertIn("fail", statuses(rep, "served"))
         self.assertFalse(doctor.preflight(ROOT, "no-such-workflow", self.cfg)["ok"])
         self.assertFalse(doctor.preflight(ROOT, "../x", self.cfg)["ok"])
 

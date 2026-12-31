@@ -8,9 +8,9 @@ stages:
   - {id: validate, type: agent, agent: spec-validator}
   - {id: impact, type: agent, agent: impact-analyst, dependsOn: [validate]}
   - {id: plan, type: agent, agent: planner, dependsOn: [impact]}
-  - {id: contract-approval, type: approval, dependsOn: [plan]}
+  - {id: contract-approval, type: approval, review: plan, dependsOn: [plan]}
   - {id: frontend, type: agent, agent: frontend-developer, repo: frontend, dependsOn: [contract-approval]}
   - {id: frontend-tests, type: command, repo: frontend, check: test, dependsOn: [frontend]}
   - {id: integration, type: agent, agent: qa, dependsOn: [frontend-tests]}
   - {id: review, type: agent, agent: reviewer, dependsOn: [integration]}
-  - {id: final-approval, type: approval, dependsOn: [review]}
+  - {id: final-approval, type: approval, review: final, dependsOn: [review]}
