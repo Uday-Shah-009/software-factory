@@ -1,6 +1,6 @@
-# Distributable files (2.0.0-rc.2 with unreleased V2.1 and V2.2)
+# Distributable files (2.0.0-rc.2 with unreleased V2.1 to V2.3)
 
-What `git add -A` stages from a clean checkout with the shipped `.gitignore` (130 files). Everything else (local state, personal settings, project knowledge, task specs, credentials, `.venv`, `node_modules`, build output) is ignored. Regenerate before a release and compare.
+What `git add -A` stages from a clean checkout with the shipped `.gitignore` (133 files). Everything else (local state, personal settings, project knowledge, task specs, credentials, `.venv`, `node_modules`, build output) is ignored. Regenerate before a release and compare.
 
 ```
 .claude/agents/backend-developer.md
@@ -93,6 +93,9 @@ repositories.example.yaml
 requirements.txt
 scripts/setup.py
 setup.py
+skills/README.md
+skills/examples/design.md
+skills/examples/security.md
 tasks/README.md
 templates/feature.md
 templates/projects/backend-only.yaml

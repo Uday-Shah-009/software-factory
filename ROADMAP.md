@@ -82,7 +82,8 @@ Release hardening for 2.0.0-rc.1:
 
 No new features until real runs on large codebases settle. V2.2 removed what was unused (parallel stages, the opt-in
 approval gates) and added only what real runs needed: per-repository worktree setup, env files, and a stronger
-agent-isolation check. V3 adapters are not being started.
+agent-isolation check. V3 adapters are not being started. The one exception since is role skills (V2.3), added at
+the operator's request: it is configuration fed into the existing context package, with no new engine stage.
 
 ## Next
 

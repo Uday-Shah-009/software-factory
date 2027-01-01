@@ -55,11 +55,14 @@ def plan(root, answers, config=None, replace=False):
         repos.append({"name": name, "action": "fail" if checks else "append", "entry": entry, **({"detail": "; ".join(f"{i['name']}: {i['detail']}" for i in checks)} if checks else {})})
     served = sorted({s for r in repos for s in r["entry"].get("serves") or [r["name"]]} | {s for k, v in existing.items() for s in ((v or {}).get("serves") or [k])})
     local = {"project": {k: v for k, v in {**proj, "dev": dev or None}.items() if v not in (None, "", {}, [])}}
-    for key in ("approvals", "governance", "testing"):   # approvals: refused by check_local (removed in V2.2)
+    for key in ("approvals", "governance", "testing", "skills"):   # approvals: refused by check_local (removed in V2.2)
         if answers.get(key): local[key] = answers[key]
     if local.get("governance"): validate_governance(apply_local(_load(root, "governance.yaml") or {}, local["governance"]))
     target = root / "factory.local.yaml"
     check_local(local)
+    if local.get("skills"):
+        from .core import load_skills
+        load_skills(root, local)   # unknown role or missing skills/<name>.md is refused before anything is written
     current = target.read_text(encoding="utf-8") if target.is_file() else None
     local_action = "create" if current is None else "keep" if yaml.safe_load(current) == local else ("replace" if replace else "conflict")
     warnings = []

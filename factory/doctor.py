@@ -164,6 +164,9 @@ def local(root, state_dir):
         cfg = load_local(root)
         name = (cfg.get("project") or {}).get("name")
         out.append(item("project", "factory.local.yaml", "ok" if cfg else "info", f"project {name!r}" if cfg else "not written yet (defaults apply)", "" if cfg else "Run /factory setup to configure the project"))
+        from .core import load_skills
+        for role, skills in load_skills(root, cfg).items():
+            out.append(item("skills", role, "ok", ", ".join(s["name"] for s in skills)))
         for m in (cfg.get("testing") or {}).get("mcp") or []:
             try: servers = json.loads((Path(root) / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers") or {}
             except (OSError, ValueError): servers = {}

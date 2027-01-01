@@ -263,6 +263,29 @@ def executable(argv0):
         raise OSError("Configure a native executable (e.g. node with npm-cli.js or vitest.mjs) instead of .cmd/.bat")
     return found
 
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*")
+
+def load_skills(root, local):
+    """factory.local.yaml `skills: {role: [name, ...]}` -> {role: [{name, sha256, text}]}, each from skills/<name>.md.
+    Skills are operator guidance added to a role's context package; they never change the role's permissions."""
+    from .governance import find_secrets
+    raw = local.get("skills") or {}
+    if not isinstance(raw, dict): raise ValueError("factory.local.yaml skills must map a role to a list of skill names")
+    roles = sorted(p.stem for p in (Path(root) / ROLES_DIR).glob("*.md"))
+    out = {}
+    for role, names in raw.items():
+        if role not in roles: raise ValueError(f"factory.local.yaml skills: unknown role '{role}' (roles: {', '.join(roles)})")
+        if not isinstance(names, list) or not all(isinstance(n, str) and SKILL_NAME.fullmatch(n) for n in names):
+            raise ValueError(f"factory.local.yaml skills.{role} must be a list of skill names such as design or examples/security")
+        for name in names:
+            path = Path(root) / "skills" / (name + ".md")
+            if not path.is_file(): raise ValueError(f"Skill '{name}' for {role}: skills/{name}.md does not exist")
+            text = path.read_text(encoding="utf-8").strip()
+            if not text: raise ValueError(f"Skill '{name}' for {role}: skills/{name}.md is empty")
+            if find_secrets(text): raise ValueError(f"Skill '{name}' for {role}: skills/{name}.md looks like it contains a secret ({', '.join(find_secrets(text))}); skills go to agents verbatim")
+            out.setdefault(role, []).append({"name": name, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "text": text})
+    return out
+
 SETUP_TIMEOUT = 1800   # a cold dependency install can take a while; a hung one still ends
 
 def worktree_problems(name, r, source):
@@ -366,7 +389,9 @@ class Factory:
                 created.append((r["source"],str(work),branch))
                 r.update(worktree=str(work),branch=branch)
                 self._prepare(run,name,r)
-            snapshot = {"stages":stages,"failure_policy":failure_policy(definition),"repos":checked,"blocked_paths":load_yaml(self.root/"policies/default.yaml").get("blocked_paths",[]),"routing":routing,**governance}
+            agents={s["agent"] for s in stages if s["type"]=="agent"}
+            snapshot = {"stages":stages,"failure_policy":failure_policy(definition),"repos":checked,"blocked_paths":load_yaml(self.root/"policies/default.yaml").get("blocked_paths",[]),"routing":routing,
+                        "skills":{k:v for k,v in load_skills(self.root,local).items() if k in agents},**governance}
             with self.db:
                 self.db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",(run,workflow,spec_text,json.dumps(snapshot),now()))
                 self.db.executemany("INSERT INTO stages(run_id,id,position,status) VALUES(?,?,?,?)",[(run,s["id"],i,"pending") for i,s in enumerate(stages)])
@@ -493,7 +518,7 @@ class Factory:
         return result
     # Operator-owned files an agent stage must never change (policy, registry, roles, the guard itself). Not
     # .claude/settings.local.json: Claude Code writes the operator's own permission answers there during a stage.
-    OWNED = ("workflows","policies",".claude/agents",".claude/hooks",".claude/skills",".claude/settings.json",
+    OWNED = ("workflows","policies","skills",".claude/agents",".claude/hooks",".claude/skills",".claude/settings.json",
              "repositories.local.yaml","factory.local.yaml","CLAUDE.md")
     def _outside(self,run,s):
         """Digest of everything an agent stage may not change: the main checkouts, the run's other worktrees (all of

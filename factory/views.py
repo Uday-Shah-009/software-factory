@@ -281,6 +281,13 @@ def dependency_graph(f, repo):
     edges = [[a, b] for a, deps in (data.get("imports") or {}).items() for b in deps][:2000]
     return safe(f, {"repo": repo, "commit": data.get("commit"), "files": data.get("files", []), "edges": edges, "external": data.get("external", {})})
 
+def _skills(f):
+    """Role -> assigned skill names (text stays in the files); a broken assignment shows its error instead."""
+    from .core import load_skills
+    from .governance import load_local
+    try: return {role: [s["name"] for s in v] for role, v in load_skills(f.root, load_local(f.root)).items()}
+    except ValueError as e: return {"error": str(e)}
+
 def settings(f):
     """Read-only configuration views. Operator-owned files are edited by the operator, never through the dashboard."""
     gov = load_governance(f.root) or {}; rt = load_runtimes(f.root) or {}
@@ -295,7 +302,7 @@ def settings(f):
            "why": "Policies, workflows and the registry are operator-owned files. The dashboard shows them; change them in the files (doctor validates them).",
            "repositories": repos, "workflows": f.workflows(),
            "roles": gov.get("roles", {}), "runtimes": runtimes(f)["runtimes"], "selection": rt.get("selection"), "tiers": rt.get("tiers"),
-           "requires": rt.get("requires"),
+           "requires": rt.get("requires"), "skills": _skills(f),
            "governance": {k: {"authorizable": v.get("authorizable"), "scope": v.get("scope", "factory"), "patterns": len(v.get("patterns") or [])} for k, v in (gov.get("sensitive") or {}).items()},
            "budgets": gov.get("budgets", {}), "workflow_budgets": gov.get("workflows", {}),
            "protected_paths": {"blocked_paths": (load_yaml(f.root / "policies/default.yaml") or {}).get("blocked_paths", []), "per_repository": {k: v["protected"] for k, v in repos.items()}}}

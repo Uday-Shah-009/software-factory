@@ -383,6 +383,11 @@ export function Settings() {
                 <Pre>{JSON.stringify(s.governance, null, 2)}</Pre>
               </Card>
               <Card title="Budgets"><Pre>{JSON.stringify(s.budgets, null, 2)}</Pre></Card>
+              <Card title="Role skills">
+                {s.skills?.error ? <p className="small">{s.skills.error}</p>
+                  : Object.keys(s.skills || {}).length ? <dl className="kv">{Object.entries(s.skills).map(([role, names]) => [<dt key={role}>{role}</dt>, <dd key={role + '-v'}>{names.join(', ')}</dd>])}</dl>
+                  : <p className="small muted">None assigned. Add skills/&lt;name&gt;.md and list it under skills: in factory.local.yaml.</p>}
+              </Card>
               <Card title="Protected paths">
                 <h4>Blocked everywhere</h4>
                 <ul className="plain small">{s.protected_paths.blocked_paths.map((p) => <li key={p}><code>{p}</code></li>)}</ul>

@@ -102,6 +102,11 @@ Enforcement strengths and limitations: `ADAPTERS.md`.
 - **Isolation guard (prevention)**: the guard hook allows a factory role's Edit/Write only inside the worktree of its own running stage, and refuses edits by a role with no running stage. Shell commands are not path-checked; the engine check above catches what they change in the places it watches. Files elsewhere on your machine are not watched.
 - **Removed in V2.2 (feature freeze)**: parallel stages (`concurrency.max_stages`, the `parallel-stages` capability, `F schedule`), and the opt-in approval gates `impact-approval`/`security-approval` (`factory.local.yaml approvals.gates`). Configuration that still sets them is refused with a message, not ignored. Existing runs keep their stored stages.
 
+## Role skills (V2.3)
+- A skill is a Markdown file in `skills/<name>.md` (project-owned, gitignored; `skills/examples/` has a design and a security starter). Assign skills per role in `factory.local.yaml`: `skills: {frontend-developer: [design], qa: [security], reviewer: [security]}`. Any role in `.claude/agents` can get skills.
+- A new run stores a copy (text and sha256) of the skills of the roles it uses; later edits apply to new runs only. The text goes into that role's context package under "Skills", after the specification. Skills are guidance: they never widen a role's permissions, and the package rules still apply.
+- Refused before a run starts (and reported by `doctor`): an unknown role, a missing or empty file, a name outside `skills/`, or text that looks like a secret. Agents may not change `skills/`: a stage that does fails the isolation check.
+
 ## Recovery and publishing (V2 Phase 5)
 - **After a crash**: `python -m factory recover <run>` fails dead command stages (retry them) and lists agent stages to abandon after you confirm they stopped.
 - **Publishing (optional)**: `python -m factory publish prepare|commit|push|pr|status <repo> [--run <ref>]`. Commit needs the token shown by prepare. Push and PR each need a grant you create in your own terminal: `python -m factory op authorize remote-write --operation push --repo backend --note "..."` (then `--operation pr-create`). Uses your existing `gh` login; PRs are drafts; nothing is ever merged.

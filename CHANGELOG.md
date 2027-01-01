@@ -5,6 +5,9 @@ is in `VERSION`.
 
 ## Unreleased
 
+V2.3 (not released; VERSION unchanged):
+- Role skills. Markdown guidance in `skills/<name>.md`, assigned per role in `factory.local.yaml` (`skills: {frontend-developer: [design], qa: [security]}`). Each run stores a copy; the text reaches the role through its context package. Unknown roles, missing files and secret-looking text are refused; `doctor`, onboarding and the dashboard Settings page show the assignments. Agents may not change `skills/`. Example design and security skills ship in `skills/examples/`.
+
 V2.2 (feature freeze; not released; VERSION unchanged):
 - Worktree setup. A registry entry can list `setup:` commands (argv lists, no shell) that the engine runs in each new worktree, and `env_files:` (git-ignored files such as `.env`) copied from the main checkout. Setup output goes to the run's evidence; a failing command creates nothing. `doctor` and onboarding know both keys.
 - Agent isolation. An agent stage fails when a main checkout, another worktree of the run, a copied env file or an operator-owned factory file changed while it ran. The guard refuses a factory role's Edit/Write outside the worktree of its own running stage.

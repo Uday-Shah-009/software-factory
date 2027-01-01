@@ -57,12 +57,12 @@ def _load(root, name):
     if not isinstance(data, dict): raise ValueError(f"policies/{name} must be a mapping")
     return data
 
-LOCAL_KEYS = {"project", "governance", "testing"}
+LOCAL_KEYS = {"project", "governance", "testing", "skills"}
 REMOVED = "was removed in V2.2 (feature freeze: every run has exactly a plan review and a final review, and stages run one at a time); delete it from factory.local.yaml"
 
 def load_local(root):
     """factory.local.yaml: the developer's own project settings written by onboarding (gitignored). It can add
-    test checks and override governance budgets; it never removes workflow stages."""
+    test checks, assign skills to roles and override governance budgets; it never removes workflow stages."""
     path = Path(root) / "factory.local.yaml"
     if not path.is_file(): return {}
     return check_local(yaml.safe_load(path.read_text(encoding="utf-8")) or {})

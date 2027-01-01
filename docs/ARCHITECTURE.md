@@ -67,6 +67,7 @@ adds gate stages; gates never remove stages. `factory.local.yaml` can add test c
 ```yaml
 testing:   {gates: [e2e, security], mcp: [testsprite]}
 governance: {budgets: {cost_usd: {limit: 10}}}
+skills:    {frontend-developer: [design], qa: [security], reviewer: [security]}   # skills/<name>.md, see REFERENCE
 ```
 
 `testing.gates` splices one command stage per repository that defines the check, after all of that repository's test

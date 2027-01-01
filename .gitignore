@@ -24,6 +24,9 @@ knowledge/*
 !knowledge/README.md
 tasks/*
 !tasks/README.md
+skills/*
+!skills/README.md
+!skills/examples/
 
 # Pilots, credentials and temporary files
 pilot/

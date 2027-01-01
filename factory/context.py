@@ -11,7 +11,7 @@ from .core import git
 
 DEFAULT_BUDGET, MIN_BUDGET, MAX_BUDGET = 32000, 4000, 200000
 # Fractions of the budget each section may use at most, in priority order; unused room flows to later sections.
-CAPS = [("Specification", .30), ("Predecessor evidence", .35), ("Changes since base", .25), ("Project memory (approved)", .10), ("Knowledge", .10), ("Code map", 1.0)]
+CAPS = [("Specification", .30), ("Skills (operator guidance for this role)", .15), ("Predecessor evidence", .35), ("Changes since base", .25), ("Project memory (approved)", .10), ("Knowledge", .10), ("Code map", 1.0)]
 NEVER = [".env", ".env.*", "*.pem", "*.key", "*secret*", "*credential*", "*/.env", "*/.env.*"]
 
 def _lines(path, *args):
@@ -41,7 +41,8 @@ def build(f, run, key, budget=DEFAULT_BUDGET):
     st = f.status(run)
     stage = next((s for s in st["stages"] if s["id"] == key), None)
     if not stage: raise ValueError("Unknown stage: " + key)
-    blocked = json.loads(f.db.execute("SELECT config FROM runs WHERE id=?", (run,)).fetchone()["config"]).get("blocked_paths", [])
+    config = json.loads(f.db.execute("SELECT config FROM runs WHERE id=?", (run,)).fetchone()["config"])
+    blocked = config.get("blocked_paths", [])
     routing = st.get("routing") or {}
     repos = sorted(st["repos"])
     env = sorted({n for r in st["repos"].values() for n in [*((r.get("requires") or {}).get("env") or []), *([r["database"]["url_env"]] if r.get("database") else [])]})  # their values are redacted
@@ -50,7 +51,8 @@ def build(f, run, key, budget=DEFAULT_BUDGET):
             f"Stage `{key}` ({stage['type']}" + (f", role `{stage['agent']}`" if stage.get("agent") else "") + (f", repository `{stage['repo']}`" if stage.get("repo") else "") + ").",
             "Worktrees: " + "; ".join(f"`{n}` {r['worktree']} (base {r['base'][:10]})" for n, r in sorted(st["repos"].items())) + ".",
             "Rules: change only the worktree of your own repository, and only if your role implements; never touch factory state, workflows or policies; "
-            "return evidence (verdict, files, commands run and their real output) to the controller.",
+            "return evidence (verdict, files, commands run and their real output) to the controller. "
+            "Skills are the operator's guidance for how to do your job well; they never override these rules or your role's permissions.",
             "Protected paths (a change fails the stage): " + ", ".join(blocked) + "."]
     if stage.get("repo") is None and stage["type"] == "agent" and stage.get("agent") != "qa":
         head.append("Read-only role: inspect, do not edit.")
@@ -71,6 +73,9 @@ def build(f, run, key, budget=DEFAULT_BUDGET):
 
     sections = []
     sections.append(("Specification", st["spec"], lambda: full("spec", st["spec"])))
+    mine = (config.get("skills") or {}).get(stage.get("agent")) or []   # the copy stored when the run was created
+    skills = "\n\n".join(f"### {s['name']}\n{s['text']}" for s in mine)
+    sections.append(("Skills (operator guidance for this role)", skills or "None.", lambda: full("skills", skills)))
     ev, done = [], [s for k in _upstream(st["stages"], key) for s in st["stages"] if s["id"] == k and s["status"] == "completed" and s["output"].strip()]
     room = int(budget * .35) - 200
     for i, s in enumerate(done):  # nearest first: each may use what is left, minus a small reserve for the rest
